@@ -2625,8 +2625,8 @@ import UniformTypeIdentifiers
             status = L10n.tr("Защищённая синхронизация")
             syncFailed = false
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
             syncFailed = true
-            guard !Task.isCancelled else { return }
             self.error = error.localizedDescription
             recordGoogleRecoveryState()
         }
@@ -2745,9 +2745,11 @@ import UniformTypeIdentifiers
         guard !syncing, !changingDriveLocation, !archiveBusy, !settingsCloudBusy, !onboardingDriveFolder, fatalError == nil, let provider, let session else { return }
         syncing = true; status = L10n.tr("Google Drive · обмен изменениями…"); syncSummary = L10n.tr("Синхронизация…"); syncFailed = false
         var nextDelay: TimeInterval = 20
+        var synchronizedRevision: Int?
         preferencesChanged = false
         defer {
             syncing = false
+            if let synchronizedRevision, synchronizedRevision != revision { nextDelay = min(nextDelay, 20) }
             scheduleSync(after: preferencesChanged ? 2 : nextDelay)
         }
         do {
@@ -2797,10 +2799,11 @@ import UniformTypeIdentifiers
                     let sharedCollections = Set(try collectionCatalog.sourceSnapshot(for: deviceID, includeAppearance: false).colors.keys)
                     let report = try await connection.synchronizeHistory(session, sharedCollections: sharedCollections)
                     try Task.checkCancellation()
+                    synchronizedRevision = revision
                     if showingSyncError { error = nil; showingSyncError = false }
                     recordHistoryProgress(report, protectedControls: controls)
                     if report.pending > 0 && !controls.trusted.isEmpty { nextDelay = 2 }
-                    else if automaticPoll, report.downloaded == 0, report.uploaded == 0 {
+                    else if automaticPoll, settingsSyncError == nil, report.downloaded == 0, report.uploaded == 0 {
                         nextDelay = min(300, previousDelay * 2)
                     }
                     await saveProtectedSettingsBackupIfNeeded(connection, force: forceBackup)
@@ -2860,6 +2863,7 @@ import UniformTypeIdentifiers
                 await self.pruneHistoryAsync(session: session)
             }
             try Task.checkCancellation()
+            synchronizedRevision = revision
             if automaticPoll, settingsSyncError == nil, report.downloaded == 0, report.uploaded == 0, report.pending == 0 {
                 nextDelay = min(300, previousDelay * 2)
             }
@@ -2878,6 +2882,7 @@ import UniformTypeIdentifiers
                 do { try await saveArchiveToDrive() } catch { archiveStatus = L10n.tr("Полная копия не сохранена: ") + error.localizedDescription; lastArchiveAttempt = Date(); recordGoogleRecoveryState() }
             }
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
             if automaticPoll && settingsSyncError == nil { nextDelay = min(300, previousDelay * 2) }
             status = L10n.tr("Google Drive · требуется внимание"); syncSummary = L10n.tr("Ошибка обмена"); syncFailed = true
             if googleRecoveryRequired != nil { recordGoogleRecoveryState() }
@@ -3233,6 +3238,8 @@ import UniformTypeIdentifiers
                 spotlightIndex.reconcile()
             } catch { fatalError = L10n.tr("Архив установлен, но его открытие требует перезапуска: ") + error.localizedDescription; paused = true; throw error }
             collectionCatalog = catalog; knownDevices = mergedDevices; marked = []; pasteSequence = HistoryPasteSequence(); revision += 1
+            resetHistoryProgress()
+            scheduleSync(after: 20)
             archiveStatus = L10n.tr("История и коллекции объединены. Настройки из копии проверены, текущие настройки и подключение Google сохранены.")
         } catch { archiveStatus = L10n.tr("Восстановление не завершено: ") + error.localizedDescription; throw error }
     }

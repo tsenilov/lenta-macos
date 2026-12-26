@@ -388,6 +388,12 @@ import LentaCore
         }.sorted {
             $0.stamp == $1.stamp ? $0.id < $1.id : $0.stamp < $1.stamp
         }
+        if pending.isEmpty {
+            // Nothing can commit between the queue scan and this checkpoint.
+            try check()
+            guard try trust.status().generation == current.generation else { throw CloudTrustV2.Failure.stale }
+            return SyncReport(downloaded: downloaded, uploaded: 0, pending: 0, journalCount: objects.count)
+        }
         for operation in pending.prefix(20) {
             try check()
             guard try trust.status().generation == current.generation else { throw CloudTrustV2.Failure.stale }

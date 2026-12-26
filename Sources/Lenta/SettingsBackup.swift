@@ -241,6 +241,7 @@ struct BackupPreferencesView: View {
                     }.settingsRow(L10n.tr("Выгрузить в файл…"))
                     Button(L10n.tr("Восстановить из файла…")) { chooseRestore() }
                         .disabled(model.syncing || model.settingsCloudBusy)
+                        .accessibilityLabel(L10n.tr("Только настройки") + " · " + L10n.tr("Восстановить из файла…"))
                         .settingsRow(L10n.tr("Восстановить из файла…"))
                 }.disabled(loading)
             }

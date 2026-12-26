@@ -98,7 +98,8 @@ struct FullArchivePreferencesView: View {
             Button(L10n.tr("Создать копию") + "…") { creating = true }
                 .disabled(busy).settingsRow(L10n.tr("Создать копию"))
             Button(L10n.tr("Восстановить из файла…")) { chooseRestore() }
-                .disabled(busy).settingsRow(L10n.tr("Восстановить из файла…"))
+                .disabled(busy).accessibilityLabel(L10n.tr("Архив истории") + " · " + L10n.tr("Восстановить из файла…"))
+                .settingsRow(L10n.tr("Восстановить из файла…"))
         }
         Divider()
         SettingsSwitch(title: L10n.tr("Каждый день на Google Drive"), isOn: Binding(

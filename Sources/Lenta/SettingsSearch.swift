@@ -45,6 +45,7 @@ struct SettingsDestination: Identifiable, Equatable {
         "Плавная прокрутка колесом": ["smooth"],
         "Хранить историю": ["срок хранения", "автоочистка", "retention"],
         "Место на диске и корзина…": ["корзина", "trash", "storage"],
+        "Создать копию": [L10n.tr("Создать копию") + "…", "Полная резервная копия", L10n.tr("Полная резервная копия")],
         "Выгрузить в файл…": ["экспорт", "export"],
         "Восстановить из файла…": ["импорт", "восстановление", "import", "restore"],
         "Проверять автоматически": ["автопроверка"],
@@ -169,7 +170,8 @@ struct SettingsDestination: Identifiable, Equatable {
                     for match in (exact.isEmpty ? matches : exact) {
                         let row = L10n.tr(controls[match.key] ?? match.key)
                         guard seen.insert(row).inserted else { continue }
-                        let label = match.key == "Диагностика доступа" ? row : match.title
+                        let label = ["Диагностика доступа", "Полная резервная копия", "Объединить с копией"].contains(match.key)
+                            ? row : match.title
                         hits.append(Self(page: group.page, heading: group.heading, label: label, row: row))
                     }
                 }
