@@ -92,7 +92,7 @@ struct SettingsDestination: Identifiable, Equatable {
         Group(.sync, "Защищённая синхронизация", ["Код группы", "Создать защищённую группу", "Подключиться к группе"],
             ["Отозвать доступ", "Предложить сопряжение", "Код совпадает"].map { $0 + " " + L10n.tr($0) }.joined(separator: " ")
                 + " шифрование сопряжение protected sync encryption pairing revoke"),
-        Group(.sync, "Для этого Mac", ["Общие настройки на всех Mac"]),
+        Group(.sync, "Настройки", ["Общие настройки на всех Mac"]),
         Group(.sync, "Имя этого Mac", ["Сохранить имя Mac"], "название компьютера device name"),
         Group(.sync, "Папка Google Drive", ["Синхронизировать конкретную папку…", "Подключить с выбором папки…"], "folder"),
         Group(.sync, "Хранилище устройств", [], "устройства скрыть devices"),

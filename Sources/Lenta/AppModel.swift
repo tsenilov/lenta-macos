@@ -2625,7 +2625,7 @@ import UniformTypeIdentifiers
             status = L10n.tr("Защищённая синхронизация")
             syncFailed = false
         } catch {
-            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            guard !Task.isCancelled else { return }
             syncFailed = true
             self.error = error.localizedDescription
             recordGoogleRecoveryState()
@@ -2882,7 +2882,7 @@ import UniformTypeIdentifiers
                 do { try await saveArchiveToDrive() } catch { archiveStatus = L10n.tr("Полная копия не сохранена: ") + error.localizedDescription; lastArchiveAttempt = Date(); recordGoogleRecoveryState() }
             }
         } catch {
-            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            guard !Task.isCancelled else { return }
             if automaticPoll && settingsSyncError == nil { nextDelay = min(300, previousDelay * 2) }
             status = L10n.tr("Google Drive · требуется внимание"); syncSummary = L10n.tr("Ошибка обмена"); syncFailed = true
             if googleRecoveryRequired != nil { recordGoogleRecoveryState() }

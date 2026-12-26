@@ -481,7 +481,7 @@ struct PreferencesView: View {
     }
 
     private var sharedSettings: some View {
-        SettingsCard(L10n.tr("Для этого Mac"), icon: "slider.horizontal.3", help: [
+        SettingsCard(L10n.tr("Настройки"), icon: "slider.horizontal.3", help: [
             L10n.tr("При подключении Lenta применит настройки из Google Drive. Выключите, чтобы настроить этот Mac отдельно."),
             L10n.tr("Без подключения к Google Drive настройки хранятся на этом Mac.")
         ]) {
@@ -494,8 +494,6 @@ struct PreferencesView: View {
             .settingsRow(L10n.tr("Общие настройки на всех Mac"))
             if !model.sharesSettings {
                 caption(L10n.tr("Настройки этого Mac не передаются другим устройствам."))
-            } else if !auth.connected {
-                caption(L10n.tr("При подключении Lenta применит настройки из Google Drive. Выключите, чтобы настроить этот Mac отдельно."))
             }
             if let error = model.settingsSyncError {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -548,7 +546,7 @@ struct PreferencesView: View {
                     Button { connectGoogle(selectFolder: true) } label: { PreferenceActionLabel(title: L10n.tr("Подключить с выбором папки…")) }
                         .disabled(googleBusy || model.temporaryStorage).settingsRow(L10n.tr("Подключить с выбором папки…"))
                 }
-                if !model.sharedFolderNeedsConsent && model.pairingReview == nil { trustWarning }
+                if auth.connected, !model.sharedFolderNeedsConsent, model.pairingReview == nil { trustWarning }
             }.disabled(!canConfigureDrive)
         }
     }
