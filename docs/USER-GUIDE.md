@@ -399,7 +399,7 @@ If an error appears on the shelf or in Disk space and Trash, choose **Details** 
 | Contents | Preferences, shortcuts, exclusions and manual order | Clipboard journal/payloads, favorites, collections, settings snapshot and device metadata |
 | Clipboard images/text | Not included | Included |
 | Credentials/private keys | Not included | Not included |
-| Protection | Plain local JSON, encrypted new Drive copies | Separate recovery password; not the local device key |
+| Protection | Password-encrypted local files, encrypted new Drive copies | Separate recovery password; not the local device key |
 | Drive retention outside a protected group | Last 7 per Mac | Last 3 complete copies per Mac |
 | Restore behavior | Apply settings after confirmation | Merge history/collections; keep current settings and Google connection |
 
@@ -416,7 +416,7 @@ access to that backup. Save a full local archive before retiring your last
 authorized Mac. Lenta does not automatically delete protected Drive archives
 or protected settings backups. The limits of three and seven do not apply.
 
-Use **Data and backups** to export local JSON, save settings to Drive or restore a copy.
+Use **Data and backups** to save a password-encrypted local file, save settings to Drive or restore a copy.
 Daily settings backups require opt-in. Previously saved choices are preserved.
 Older Drive JSON copies are unencrypted. Only restore trusted files.
 After import, enable mouse controls separately. Retention changes apply after restart.
