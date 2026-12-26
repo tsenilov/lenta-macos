@@ -74,18 +74,24 @@ struct PreferencesView: View {
     // Only the rows currently rendered can receive the highlight.
     private var destination: SettingsDestination? {
         guard var target = jump?.target, target.page == page else { return nil }
+        if target.page == .sync, target.heading == L10n.tr("Защищённая синхронизация"), !auth.connected {
+            return SettingsDestination(page: .sync, heading: "Google Drive", label: "Google Drive")
+        }
         if let row = target.rowID, availableRows[page]?.contains(row) != true { target.row = nil }
         return target
     }
 
     private struct ScrollRequest: Equatable {
         let jump: SettingsDestination.Jump
+        let heading: String
         let row: SettingsDestination.Row?
     }
 
     private var detailPane: some View {
         let renderedPage = page
-        let request = jump.map { ScrollRequest(jump: $0, row: destination?.rowID) }
+        let request = jump.flatMap { jump in
+            destination.map { ScrollRequest(jump: jump, heading: $0.heading, row: $0.rowID) }
+        }
         return ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -122,11 +128,12 @@ struct PreferencesView: View {
                 for delay in [Duration.zero, .milliseconds(80)] {
                     if delay == .zero { await Task.yield() }
                     else { try? await Task.sleep(for: delay) }
-                    guard !Task.isCancelled, jump == request.jump, destination?.rowID == request.row else { return }
+                    guard !Task.isCancelled, jump == request.jump,
+                          destination?.rowID == request.row, destination?.heading == request.heading else { return }
                     if let row = request.row {
                         reader.scrollTo(row, anchor: .center)
                     } else {
-                        reader.scrollTo(request.jump.target.heading, anchor: .top)
+                        reader.scrollTo(request.heading, anchor: .top)
                     }
                 }
                 try? await Task.sleep(for: .seconds(2))
@@ -243,7 +250,7 @@ struct PreferencesView: View {
                 Divider()
                 recording
                 Divider()
-                SettingsSwitch(title: L10n.tr("Сохранять повторные копии отдельно"), isOn: $model.keepDuplicates, hint: L10n.tr("Если выключить, повторное копирование поднимет прежнюю карточку в начало истории. Если включить, появится ещё одна карточка."))
+                SettingsSwitch(title: L10n.tr("Сохранять повторные копии отдельно"), isOn: $model.keepDuplicates)
             }
             SettingsCard(L10n.tr("Вид панели"), icon: "rectangle.bottomthird.inset.filled", help: L10n.tr("Задержите указатель в выбранном углу, чтобы открыть ленту. Задержка помогает избежать случайных открытий.")) {
                 SettingsSwitch(title: L10n.tr("Показывать левое меню"), isOn: Binding(
@@ -256,9 +263,10 @@ struct PreferencesView: View {
                     Spacer()
                     Text(height)
                         .monospacedDigit().foregroundStyle(.secondary)
-                }.settingsRow(L10n.tr("Высота панели"))
+                }
                 HStack {
                     Slider(value: $model.panelPercent, in: 25...50).accessibilityLabel(L10n.tr("Высота панели")).accessibilityValue(height)
+                        .settingsRow(L10n.tr("Высота панели"))
                     Button { model.resetPanelSize() } label: { Image(systemName: "arrow.counterclockwise") }
                         .help(L10n.tr("Размер по умолчанию")).accessibilityLabel(L10n.tr("Размер по умолчанию")).settingsRow(L10n.tr("Размер по умолчанию"))
                 }
@@ -593,8 +601,10 @@ struct PreferencesView: View {
         SettingsCard(L10n.tr("Защищённая синхронизация"), icon: "lock.shield", help:
             L10n.tr("Google Drive доставляет зашифрованные записи и подтверждения отзыва. Каждое устройство прекращает отправку отключённому Mac и подтверждает смену ключа. Офлайн-устройства подтвердят переход после подключения.")) {
             if let state = model.protectedSyncState {
-                caption(L10n.tr("Код группы"))
-                Text(state.group.uuidString).font(.caption.monospaced()).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 4) {
+                    caption(L10n.tr("Код группы"))
+                    Text(state.group.uuidString).font(.caption.monospaced()).textSelection(.enabled)
+                }.settingsRow(L10n.tr("Код группы"))
                 ForEach(state.trusted, id: \.id) { device in
                     HStack {
                         Text(protectedDeviceLabel(device))
@@ -633,22 +643,26 @@ struct PreferencesView: View {
                     caption(L10n.tr("Все известные устройства подтвердили отзыв."))
                 }
             } else if joiningProtectedGroup {
+                caption(protectedSyncIntro)
                 TextField(L10n.tr("Код группы"), text: $protectedGroupCode)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.roundedBorder).settingsRow(L10n.tr("Код группы"))
                 PreferenceActions {
                     Button(L10n.tr("Подключиться к группе")) {
                         guard let group = UUID(uuidString: protectedGroupCode.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
                         joiningProtectedGroup = false
                         Task { await model.activateProtectedSync(group: group) }
                     }.disabled(googleBusy || UUID(uuidString: protectedGroupCode.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
+                        .settingsRow(L10n.tr("Подключиться к группе"))
                     Button(L10n.tr("Отмена")) { joiningProtectedGroup = false }
                 }
             } else {
+                caption(protectedSyncIntro)
                 PreferenceActions {
                     Button(L10n.tr("Создать защищённую группу")) {
                         Task { await model.activateProtectedSync(group: UUID()) }
-                    }
+                    }.settingsRow(L10n.tr("Создать защищённую группу"))
                     Button(L10n.tr("Подключиться к группе")) { joiningProtectedGroup = true }
+                        .settingsRow(L10n.tr("Подключиться к группе"))
                 }.disabled(googleBusy || !model.canUseGoogleDrive)
             }
         }
@@ -660,6 +674,10 @@ struct PreferencesView: View {
         } message: { _ in
             Text(L10n.tr("Отозванный Mac сохранит уже скачанные данные. Лента покажет, какие устройства прекратили отправку новых записей."))
         }
+    }
+
+    private var protectedSyncIntro: String {
+        L10n.tr("Группа передаёт новые записи этого Mac. Сохранённая история остаётся на нём.")
     }
 
     private func protectedDeviceLabel(_ device: CloudTrustV2.Device) -> String {
@@ -707,14 +725,15 @@ struct PreferencesView: View {
     @ViewBuilder private var privacy: some View {
         SettingsCard(L10n.tr("Запись истории"), icon: "doc.on.clipboard", help: L10n.tr("Пауза останавливает запись новых карточек. Скопированное во время паузы не попадёт в историю.")) {
             recording
+            Divider()
             SettingsSwitch(title: L10n.tr("Пропускать ключи и токены известных форматов"), isOn: $model.skipClipboardSecrets)
-            caption(L10n.tr("Если в тексте найдено совпадение, вся копия останется вне истории. При ошибке выключите фильтр и скопируйте заново."))
+                .help(L10n.tr("Если в тексте найдено совпадение, вся копия останется вне истории. При ошибке выключите фильтр и скопируйте заново."))
         }
         SettingsCard(L10n.tr("Исключённые приложения"), icon: "hand.raised", help: [
             L10n.tr("Приложения из списка не добавляют записи в историю. Уже сохранённые карточки остаются."),
-            L10n.tr("Источник определяется по активному приложению. При быстрой смене окон некоторые копии могут быть пропущены.")
+            L10n.tr("Источник определяется по активному приложению. При быстрой смене окон некоторые копии могут быть пропущены."),
+            L10n.tr("Копии с пометкой «скрытые» или «временные» не записываются. Lenta может не распознать пароль. Добавьте нужные приложения в исключения вручную.")
         ]) {
-            caption(L10n.tr("Копии с пометкой «скрытые» или «временные» не записываются. Lenta может не распознать пароль. Добавьте нужные приложения в исключения вручную."))
             ExcludedApplicationsView(value: $model.excludedApps, changed: { model.saveExcludedApps() })
         }
         OCRPreferencesView(index: model.textIndex, schedule: { model.textIndex.schedule(model.library.visible) })

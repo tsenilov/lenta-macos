@@ -96,6 +96,8 @@ struct MousePreferencesView: View {
 
     private var applicationProfiles: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button { chooseApplications() } label: { PreferenceActionLabel(title: L10n.tr("Добавить профиль приложения…")) }
+                .disabled(mouse.applicationProfiles.count >= 256).settingsRow(L10n.tr("Добавить профиль приложения…"))
             ForEach(mouse.applicationProfiles.keys.sorted(), id: \.self) { id in
                 let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
                 let name = url.map { FileManager.default.displayName(atPath: $0.path) } ?? id
@@ -110,8 +112,6 @@ struct MousePreferencesView: View {
                     }
                 }
             }
-            Button { chooseApplications() } label: { Label(L10n.tr("Добавить профиль приложения…"), systemImage: "plus") }
-                .disabled(mouse.applicationProfiles.count >= 256).settingsRow(L10n.tr("Добавить профиль приложения…"))
         }
     }
 

@@ -66,20 +66,46 @@ enum QuickSearch {
 
     static func results(_ records: [Clip], matching search: AppModel.TextSearch,
                         scope: Scope = .all, filter: SmartFilter? = nil) async -> [Clip] {
+        scan(records, matching: search, alternate: nil, scope: scope, filter: filter).rows
+    }
+
+    static func results(_ records: [Clip], request: Request,
+                        entries: [UUID: LocalTextIndex.Entry]) async -> (rows: [Clip], variant: String?) {
+        guard request.available, !Task.isCancelled else { return ([], nil) }
+        let search = request.search(request.term, entries: entries)
+        return scan(records, matching: search, alternate: request.allWords ? nil : search.alternate(),
+                    scope: request.scope, filter: request.rule?.smartFilter)
+    }
+
+    private static func scan(_ records: [Clip], matching search: AppModel.TextSearch,
+                             alternate: AppModel.TextSearch?, scope: Scope,
+                             filter: SmartFilter?) -> (rows: [Clip], variant: String?) {
         let now = Date()
-        var result: [Clip] = []
+        var result: [Clip] = [], fallback: [Clip] = []
         // For word searches, only require a term the final predicate actually checks.
-        let candidate = HistorySearchIndex.CandidateFilter(query: search.words.first ?? search.query,
-                                                          rule: search.ruleQuery)
-        for clip in records {
-            if Task.isCancelled { return [] }
-            guard scope.contains(clip, filter: filter, now: now),
-                  candidate?.permits(clip, recognized: search.recognizedText) != false,
-                  search.matches(clip) else { continue }
-            result.append(clip)
-            if result.count == limit { break }
+        let primary = HistorySearchIndex.CandidateFilter(query: search.words.first ?? search.query,
+                                                        rule: search.ruleQuery)
+        var secondary = alternate.flatMap {
+            HistorySearchIndex.CandidateFilter(query: $0.query, rule: $0.ruleQuery)
         }
-        return result
+        for clip in records {
+            if Task.isCancelled { return ([], nil) }
+            guard scope.contains(clip, filter: filter, now: now) else { continue }
+            let allowed = HistorySearchIndex.CandidateFilter.permits(clip, primary: primary, alternate: secondary,
+                                                                     recognized: search.recognizedText)
+            if allowed.primary && search.matches(clip) {
+                result.append(clip)
+                if result.count == limit { break }
+                secondary = nil
+            } else if result.isEmpty, fallback.count < limit, allowed.alternate,
+                      let alternate, alternate.matches(clip) {
+                fallback.append(clip)
+                // A later literal hit overrides even a full page of suggestions.
+                if fallback.count == limit { secondary = nil }
+            }
+        }
+        if result.isEmpty && !fallback.isEmpty { return (fallback, alternate?.query) }
+        return (result, nil)
     }
 }
 
@@ -587,16 +613,7 @@ struct QuickSearchView: View {
         guard !Task.isCancelled, input == request else { return }
         selection.indexedDuringSearch.removeAll()
         let records = input.scope.candidates(in: model.library)
-        let entries = index.entries
-        let filter = input.rule?.smartFilter
-        var rows = await QuickSearch.results(records, matching: input.search(input.term, entries: entries),
-                                             scope: input.scope, filter: filter)
-        var variant: String?
-        if !input.allWords, rows.isEmpty, !Task.isCancelled, let alternative = SearchLayout.alternative(for: input.term) {
-            rows = await QuickSearch.results(records, matching: input.search(alternative, entries: entries),
-                                             scope: input.scope, filter: filter)
-            if !rows.isEmpty { variant = alternative }
-        }
+        let (rows, variant) = await QuickSearch.results(records, request: input, entries: index.entries)
         guard !Task.isCancelled, input == request else { return }
         selection.replaceRows(rows, variant: variant, input: input)
         for id in selection.indexedDuringSearch { includeImage(id, input: input) }

@@ -1,11 +1,9 @@
-Lenta 0.5.47 · macOS 14+ · Apple Silicon and Intel
+Lenta 0.5.48 · macOS 14+ · Apple Silicon and Intel
 
-• Search is faster in large histories, including queries typed with another keyboard layout.
-• Image recognition stops rescanning an unchanged history when its index is full. Wheel processing sleeps when all wheel effects are off.
-• The clipboard filter skips common key and token formats locally. Settings exports can be protected with a password.
-• Existing histories move to a separate local key. Lenta verifies the migrated history and retains the original encrypted journal for recovery.
-• Protected Google Drive groups show which Macs have confirmed a device removal. Each Mac changes its own sending keys and shares its new local records.
-• Settings search scrolls to the matching control. Spotlight strips credentials, query parameters, and fragments from indexed web addresses.
-• Sparkle verifies the signatures of the update feed and the archive.
+• The Google Drive indicator shows pending uploads and when another Mac needs to join. The checkmark appears when syncing finishes.
+• Settings explain which items a protected group shares. Settings search leads to specific controls and actions.
+• App exclusions and mouse profiles are easier to add. Backup files and cloud actions are grouped separately, with longer explanations in contextual help.
+• Quick Search checks both keyboard layouts in a single pass and gives matches in the typed layout priority.
+• Protected sync backs off while the group is waiting for another Mac. Scroll bars avoid unnecessary updates when the shelf refreshes.
 
-This build has no Apple Developer ID signature or notarization. macOS may ask you to confirm the first launch. Sparkle verifies in-app updates.
+This build is not signed with an Apple Developer ID or notarized. macOS may ask for confirmation on first launch. Sparkle verifies in-app updates.

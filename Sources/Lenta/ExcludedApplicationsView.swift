@@ -11,6 +11,7 @@ struct ExcludedApplicationsView: View {
     private let changed: () -> Void
     private let resolveApplication: (String) -> URL?
     @State private var expanded = false
+    @FocusState private var editing: Bool
     @State private var draft = ""
     @State private var message = ""
 
@@ -37,6 +38,25 @@ struct ExcludedApplicationsView: View {
     var body: some View {
         let entries = self.entries
         VStack(alignment: .leading, spacing: 12) {
+            PreferenceActions {
+                Button { chooseApplications() } label: {
+                    PreferenceActionLabel(title: L10n.tr("Добавить приложение…"))
+                }
+                .disabled(expanded)
+                .settingsRow(L10n.tr("Добавить приложение…"))
+                Button {
+                    if !expanded { draft = value; message = ""; expanded = true }
+                    editing = true
+                } label: {
+                    PreferenceActionLabel(title: L10n.tr("Ввести идентификаторы вручную"))
+                }
+                .settingsRow(L10n.tr("Ввести идентификаторы вручную"))
+            }
+            if expanded {
+                manualEntry
+            } else if !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
             if entries.isEmpty { Text(L10n.tr("Исключений пока нет")).font(.callout).foregroundStyle(.secondary) }
             ForEach(entries, id: \.id) { entry in
                 HStack(spacing: 9) {
@@ -53,41 +73,26 @@ struct ExcludedApplicationsView: View {
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .help(L10n.tr("Убрать исключение: {0}", arguments: [String(describing: entry.name)]))
                         .accessibilityLabel(L10n.tr("Убрать исключение: {0}", arguments: [String(describing: entry.name)]))
-                }.font(.callout).help(entry.id)
+                }.font(.callout).help(entry.id).disabled(expanded)
             }
-            if !expanded {
-                HStack {
-                    Button { chooseApplications() } label: {
-                        Label(L10n.tr("Добавить приложение…"), systemImage: "plus")
-                    }.settingsRow(L10n.tr("Добавить приложение…"))
-                    Spacer(minLength: 4)
-                    Button { draft = value; message = ""; expanded = true } label: {
-                        Image(systemName: "square.and.pencil").frame(width: 20, height: 20)
-                    }.buttonStyle(.plain).foregroundStyle(.secondary)
-                        .accessibilityLabel(L10n.tr("Ввести идентификаторы вручную"))
-                        .help(L10n.tr("Ввести идентификаторы вручную"))
-                        .settingsRow(L10n.tr("Ввести идентификаторы вручную"))
-                }
-            }
-            if !message.isEmpty && !expanded {
-                Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-            }
-            if expanded { manualEntry }
         }
     }
     private var manualEntry: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextEditor(text: $draft).font(.system(size: 12, design: .monospaced)).frame(height: 84)
                 .accessibilityLabel(L10n.tr("Ввести идентификаторы вручную"))
+                .focused($editing)
+                .onAppear { editing = true }
             Text(L10n.tr("По одному bundle ID на строку. Изменения применяются кнопкой ниже."))
                 .font(.caption).foregroundStyle(.secondary)
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange) }
             PreferenceActions {
                 Button(L10n.tr("Применить список")) {
                     apply(draft.components(separatedBy: .newlines))
-                    if message.isEmpty { expanded = false }
+                    if message.isEmpty { expanded = false } else { editing = true }
                 }.buttonStyle(.borderedProminent)
                 Button(L10n.tr("Отмена")) { expanded = false; message = "" }
+                    .keyboardShortcut(.cancelAction)
             }
         }
     }

@@ -423,7 +423,22 @@ import UniformTypeIdentifiers
     @Published private(set) var clipboardAccessDenied = false
     @Published var status = L10n.tr("Локально · синхронизация отключена")
     @Published var syncSummary = L10n.tr("Ожидаем обмена")
-    @Published var syncFailed = false
+    @Published var syncFailed = false {
+        didSet { if syncFailed { historyUploadState = .idle } }
+    }
+    enum HistoryUploadState: Equatable {
+        case idle, pending(Int), awaitingPeer(Int)
+    }
+    @Published private(set) var historyUploadState: HistoryUploadState = .idle
+    var pendingSummary: String? {
+        switch historyUploadState {
+        case .idle: return nil
+        case .pending(let count): return L10n.tr("Ожидают отправки: {0}", arguments: [String(count)])
+        case .awaitingPeer(0): return L10n.tr("Ждём второй Mac")
+        case .awaitingPeer(let count):
+            return L10n.tr("Ждём второй Mac") + " · " + L10n.tr("Ожидают отправки: {0}", arguments: [String(count)])
+        }
+    }
     @Published var lastSyncedAt: Date?
     // Another action can replace the banner while synchronization awaits Drive.
     private var showingSyncError = false
@@ -1046,7 +1061,9 @@ import UniformTypeIdentifiers
     private var syncTimer: Timer?
     var hasScheduledSync: Bool { syncTimer?.isValid == true }
     private var maintenanceTimer: Timer?
-    var provider: (any SyncProvider)?
+    var provider: (any SyncProvider)? {
+        didSet { resetHistoryProgress() }
+    }
 
     init(testDirectory: URL? = nil, pasteboard: NSPasteboard = .general, deviceID: String? = nil,
          testVersion: String? = nil, testTextIndex: LocalTextIndex? = nil, deferHistory: Bool = false,
@@ -2372,6 +2389,42 @@ import UniformTypeIdentifiers
         return writtenChange
     }
 
+    private func resetHistoryProgress() {
+        historyUploadState = .idle
+        lastSyncedAt = nil
+        syncSummary = L10n.tr("Ожидаем обмена")
+    }
+
+    func recordHistoryProgress(_ report: SyncReport, protectedControls: ProtectedCloudSync.ViewState?) {
+        let awaitingPeer = protectedControls?.trusted.isEmpty == true
+        if let settingsSyncError {
+            syncFailed = true
+            syncSummary = L10n.tr("Не удалось синхронизировать настройки.")
+            status = settingsSyncError
+        } else if awaitingPeer || report.pending > 0 {
+            historyUploadState = awaitingPeer ? .awaitingPeer(report.pending) : .pending(report.pending)
+            if let pendingSummary {
+                syncSummary = pendingSummary
+                status = awaitingPeer ? "Google Drive · " + pendingSummary
+                    : L10n.tr("Google Drive · ожидают отправки: {0}", arguments: [String(report.pending)])
+            }
+        } else {
+            historyUploadState = .idle
+            let now = Date()
+            lastSyncedAt = now
+            if protectedControls != nil {
+                status = L10n.tr("Защищённая синхронизация")
+                syncSummary = L10n.tr("Google Drive · получено {0}, отправлено {1}",
+                                      arguments: [String(report.downloaded), String(report.uploaded)])
+            } else {
+                let time = now.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale))
+                status = L10n.tr("Google Drive · получено {0}, отправлено {1} · {2}",
+                                 arguments: [String(report.downloaded), String(report.uploaded), time])
+                syncSummary = "↓ \(report.downloaded)  ↑ \(report.uploaded) · \(time)"
+            }
+        }
+    }
+
     /// Renew authorization in place: never disconnect, migrate storage or clear the
     /// local journal. Folder recovery grants access to the existing folder only.
     func reconnectGoogleDrive() async throws {
@@ -2380,6 +2433,7 @@ import UniformTypeIdentifiers
             throw LentaError.message(L10n.tr("Дождитесь завершения другой операции с хранилищем."))
         }
         let scope = googleRecoveryRequired
+        resetHistoryProgress()
         reconnectingGoogleDrive = true
         defer { reconnectingGoogleDrive = false }
         if scope != .folder { try await auth.signIn() }
@@ -2403,9 +2457,8 @@ import UniformTypeIdentifiers
                 updateSyncTimer()
                 if showingSyncError { error = nil }
                 status = L10n.tr("Локально · синхронизация отключена")
-                syncSummary = L10n.tr("Ожидаем обмена")
+                resetHistoryProgress()
                 syncFailed = false
-                lastSyncedAt = nil
                 deviceTrustNotice = nil
                 settingsSyncError = nil
                 sharedFolderNeedsConsent = false
@@ -2548,6 +2601,7 @@ import UniformTypeIdentifiers
         guard canUseGoogleDrive, !syncing, !changingDriveLocation, !archiveBusy, !settingsCloudBusy,
               !temporaryStorage, let drive = provider as? GoogleDriveProvider else { return }
         syncing = true
+        resetHistoryProgress()
         defer { syncing = false; scheduleSync(after: 20) }
         do {
             try await auth.ensureAccountBinding()
@@ -2571,6 +2625,7 @@ import UniformTypeIdentifiers
             status = L10n.tr("Защищённая синхронизация")
             syncFailed = false
         } catch {
+            syncFailed = true
             guard !Task.isCancelled else { return }
             self.error = error.localizedDescription
             recordGoogleRecoveryState()
@@ -2715,7 +2770,8 @@ import UniformTypeIdentifiers
                             preferences: SharedPreferences(model: self))
                     }
                     let connection = try protectedConnection(drive: drive, trust: trust)
-                    protectedSyncState = try await connection.synchronizeControls()
+                    let controls = try await connection.synchronizeControls()
+                    protectedSyncState = controls
                     pairingReview = nil
                     deviceTrustNotice = nil
                     if sharesSettings {
@@ -2740,13 +2796,10 @@ import UniformTypeIdentifiers
                     try await clearRemovedCollectionAssignments(in: session)
                     let sharedCollections = Set(try collectionCatalog.sourceSnapshot(for: deviceID, includeAppearance: false).colors.keys)
                     let report = try await connection.synchronizeHistory(session, sharedCollections: sharedCollections)
-                    lastSyncedAt = Date()
-                    status = L10n.tr("Защищённая синхронизация")
-                    syncSummary = L10n.tr("Google Drive · получено {0}, отправлено {1}",
-                                          arguments: [String(report.downloaded), String(report.uploaded)])
+                    try Task.checkCancellation()
                     if showingSyncError { error = nil; showingSyncError = false }
-                    if let settingsSyncError { syncFailed = true; status = settingsSyncError }
-                    if report.pending > 0 { nextDelay = 2 }
+                    recordHistoryProgress(report, protectedControls: controls)
+                    if report.pending > 0 && !controls.trusted.isEmpty { nextDelay = 2 }
                     else if automaticPoll, report.downloaded == 0, report.uploaded == 0 {
                         nextDelay = min(300, previousDelay * 2)
                     }
@@ -2813,18 +2866,7 @@ import UniformTypeIdentifiers
             journalWarning = report.largeJournal
                 ? L10n.tr("Большой журнал Drive: {0} операций", arguments: [String(report.journalCount)]) : nil
             if showingSyncError { error = nil }
-            status = report.pending == 0
-                ? L10n.tr("Google Drive · получено {0}, отправлено {1} · {2}", arguments: [String(describing: report.downloaded), String(describing: report.uploaded), String(describing: Date().formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))])
-                : L10n.tr("Google Drive · ожидают отправки: {0}", arguments: [String(describing: report.pending)])
-            lastSyncedAt = Date()
-            syncSummary = report.pending == 0
-                ? "↓ \(report.downloaded)  ↑ \(report.uploaded) · \(Date().formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.locale)))"
-                : L10n.tr("Ожидают отправки: {0}", arguments: [String(describing: report.pending)])
-            if let settingsSyncError {
-                syncFailed = true
-                syncSummary = L10n.tr("Не удалось синхронизировать настройки.")
-                status = settingsSyncError
-            }
+            recordHistoryProgress(report, protectedControls: nil)
             if let destination = provider as? any SettingsBackupTransport {
                 await saveSettingsBackupIfNeeded(to: destination, force: forceBackup, cipher: transport)
             }

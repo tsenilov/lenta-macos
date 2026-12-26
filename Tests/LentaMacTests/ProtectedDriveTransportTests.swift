@@ -685,6 +685,38 @@ final class ProtectedDriveTransportTests: XCTestCase {
         return try HistorySession(device: XCTUnwrap(client.trust.status().own.historyDeviceID), journal: journal, cipher: cipher)
     }
 
+    @MainActor func testProtectedHistoryReportsOnlyEligibleChangesAcrossPairingAndBatches() async throws {
+        let server = Server()
+        ProtectedDriveHTTP.reply = server.handle
+        defer { ProtectedDriveHTTP.reply = nil }
+        let group = UUID()
+        let a = try Client(group: group, device: "a"), b = try Client(group: group, device: "b")
+        let coordinator = try connection(a), outgoing = try history(a)
+        func insert(_ text: String) throws {
+            try outgoing.change(.insert(ClipContent(kind: .text, text: text, source: "Fixture",
+                deviceName: "Synthetic Mac", fingerprint: text)), clipID: UUID())
+        }
+        try insert("Before activation")
+        try coordinator.seedHistory(at: outgoing.replica.clock)
+        for i in 1...41 { try insert(String(i)) }
+        let waiting = try await coordinator.synchronizeHistory(outgoing)
+        XCTAssertEqual(waiting.uploaded, 0)
+        XCTAssertEqual(waiting.pending, 41)
+        XCTAssertEqual(server.posts, 0)
+        try pair(a, b)
+        for (uploaded, remaining) in [(20, 21), (20, 1), (1, 0), (0, 0)] {
+            let report = try await coordinator.synchronizeHistory(outgoing)
+            XCTAssertEqual(report.uploaded, uploaded)
+            XCTAssertEqual(report.pending, remaining)
+        }
+        let receiver = try connection(b)
+        try receiver.seedHistory(at: 0)
+        let received = try await receiver.synchronizeHistory(history(b))
+        XCTAssertEqual(received.downloaded, 41)
+        XCTAssertEqual(received.uploaded, 0)
+        XCTAssertEqual(received.pending, 0)
+    }
+
     @MainActor func testCoordinatorPreservesHistoryWithoutRelayingNewDataToRevokedPeer() async throws {
         let server = Server()
         ProtectedDriveHTTP.reply = server.handle

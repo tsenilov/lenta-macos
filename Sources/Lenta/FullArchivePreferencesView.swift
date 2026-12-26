@@ -94,6 +94,13 @@ struct FullArchivePreferencesView: View {
     }
 
     @ViewBuilder private var actions: some View {
+        PreferenceActions {
+            Button(L10n.tr("Создать копию") + "…") { creating = true }
+                .disabled(busy).settingsRow(L10n.tr("Создать копию"))
+            Button(L10n.tr("Восстановить из файла…")) { chooseRestore() }
+                .disabled(busy).settingsRow(L10n.tr("Восстановить из файла…"))
+        }
+        Divider()
         SettingsSwitch(title: L10n.tr("Каждый день на Google Drive"), isOn: Binding(
             get: { model.automaticArchiveBackups },
             set: { enabled in
@@ -101,18 +108,7 @@ struct FullArchivePreferencesView: View {
                 else { model.automaticArchiveBackups = false }
             }
         ), hint: L10n.tr("Ежедневная полная копия на Google Drive")).disabled(busy)
-        if !model.canUseGoogleDrive {
-            Text(L10n.tr("Подключите Google Drive.")).font(.caption).foregroundStyle(.secondary)
-        }
-        Divider()
-        PreferenceControl(title: L10n.tr("Полная резервная копия")) {
-            Button(L10n.tr("Создать копию") + "…") { creating = true }.disabled(busy)
-        }
-        Divider()
-        Text(L10n.tr("Объединить с копией")).fontWeight(.medium).accessibilityAddTraits(.isHeader)
-            .settingsRow(L10n.tr("Объединить с копией"))
         PreferenceActions {
-            Button(L10n.tr("На этом Mac…")) { chooseRestore() }.disabled(busy)
             Button(L10n.tr("Копии на Google Drive…")) {
                 perform {
                     let found = try await model.listCloudArchives()
@@ -123,6 +119,9 @@ struct FullArchivePreferencesView: View {
                     }
                 }
             }.disabled(!driveReady).settingsRow(L10n.tr("Копии на Google Drive…"))
+        }
+        if !model.canUseGoogleDrive {
+            Text(L10n.tr("Подключите Google Drive.")).font(.caption).foregroundStyle(.secondary)
         }
         Divider()
         Button { confirmingForget = true } label: {

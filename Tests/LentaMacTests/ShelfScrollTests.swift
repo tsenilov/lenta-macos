@@ -36,6 +36,61 @@ final class ShelfScrollTests: XCTestCase {
         XCTAssertTrue(scroll.autohidesScrollers)
     }
 
+    @MainActor func testRefreshRepairsOnlyChangedPropertiesWithoutMovingContent() throws {
+        _ = NSApplication.shared
+        let scroll = CountingScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+        scroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 1800, height: 400))
+        scroll.hasHorizontalScroller = true
+        for alwaysVisible in [true, false] {
+            ScrollbarStyleAnchor.applyStyle(to: scroll, alwaysVisible: alwaysVisible)
+            scroll.tile()
+            scroll.contentView.scroll(to: NSPoint(x: 120, y: 0))
+            let scroller = try XCTUnwrap(scroll.horizontalScroller)
+            let before = scroll.styleAssignments
+            let origin = scroll.contentView.bounds.origin
+            for _ in 0..<64 { ScrollbarStyleAnchor.applyStyle(to: scroll, alwaysVisible: alwaysVisible) }
+            XCTAssertEqual(scroll.styleAssignments, before)
+            XCTAssertTrue(scroll.horizontalScroller === scroller)
+            XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+            scroll.contentView.drawsBackground = true
+            scroller.controlSize = .regular
+            ScrollbarStyleAnchor.applyStyle(to: scroll, alwaysVisible: alwaysVisible)
+            XCTAssertEqual(scroll.styleAssignments, before)
+            XCTAssertFalse(scroll.contentView.drawsBackground)
+            XCTAssertEqual(scroll.horizontalScroller?.controlSize, .small)
+            XCTAssertEqual(scroll.autohidesScrollers, !alwaysVisible)
+        }
+    }
+
+    @MainActor func testLocalRoutingSkipsInactiveVerticalViewsButRetainsShelfNavigation() throws {
+        let suite = "org.lenta.qa.scroll." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let anchor = ScrollbarStyleAnchor()
+        defaults.set(false, forKey: "mouse.enabled")
+        let disabled = MouseScrollController(defaults: defaults)
+        withExtendedLifetime(disabled) {
+            anchor.mouse = disabled
+            XCTAssertFalse(anchor.needsLocalWheelRouting)
+            anchor.horizontalWheel = true
+            XCTAssertTrue(anchor.needsLocalWheelRouting)
+            anchor.horizontalWheel = false
+        }
+        defaults.set(true, forKey: "mouse.enabled")
+        defaults.set(false, forKey: "mouse.reverse")
+        let smoothOnly = MouseScrollController(defaults: defaults)
+        withExtendedLifetime(smoothOnly) {
+            anchor.mouse = smoothOnly
+            XCTAssertFalse(anchor.needsLocalWheelRouting)
+        }
+        defaults.set(true, forKey: "mouse.reverse")
+        let reverse = MouseScrollController(defaults: defaults)
+        withExtendedLifetime(reverse) {
+            anchor.mouse = reverse
+            XCTAssertTrue(anchor.needsLocalWheelRouting)
+        }
+    }
+
     @MainActor func testDeferredStyleUpdatesUseTheLatestIdentifierOnce() async throws {
         _ = NSApplication.shared
         let scroll = CountingScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
@@ -53,7 +108,7 @@ final class ShelfScrollTests: XCTestCase {
         }
         await flushStyleUpdates()
 
-        XCTAssertEqual(scroll.styleAssignments - before, 1)
+        XCTAssertEqual(scroll.styleAssignments, before)
         XCTAssertEqual(scroll.identifier?.rawValue, "fixture.shelf.64")
     }
 
@@ -70,6 +125,9 @@ final class ShelfScrollTests: XCTestCase {
         let document = NSView(frame: NSRect(x: 0, y: 0, width: 1800, height: 100))
         scroll.documentView = document
         let previousAssignments = previousScroll.styleAssignments
+        let expected: NSScroller.Style = UserDefaults.standard.string(forKey: "AppleShowScrollBars") == "Always"
+            ? .legacy : .overlay
+        scroll.scrollerStyle = expected == .legacy ? .overlay : .legacy
         let before = scroll.styleAssignments
         anchor.scrollIdentifier = "fixture.attached"
         previousDocument.addSubview(anchor)
@@ -140,6 +198,31 @@ final class ShelfScrollTests: XCTestCase {
         cg.setIntegerValueField(.eventSourceUserData,value:MouseScrollController.marker)
         XCTAssertTrue(ScrollbarStyleAnchor.scrollWheelHorizontally(try XCTUnwrap(NSEvent(cgEvent:cg)),in:scroll))
         XCTAssertGreaterThan(scroll.contentView.bounds.origin.x,0)
+    }
+
+    @MainActor func testNonWheelAndModifiedInputLeaveShelfInPlace() throws {
+        _ = NSApplication.shared
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+        scroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 1800, height: 100))
+        let start = scroll.contentView.bounds
+        func checkNative(_ event: NSEvent) {
+            XCTAssertNil(ScrollbarStyleAnchor.reversedWheel(event))
+            XCTAssertFalse(ScrollbarStyleAnchor.scrollWheelHorizontally(event, in: scroll))
+            XCTAssertEqual(scroll.contentView.bounds, start)
+        }
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: 0, context: nil,
+                                                     eventNumber: 1, clickCount: 1, pressure: 1))
+        checkNative(click)
+        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                       wheel1: -3, wheel2: 0, wheel3: 0))
+        for flag: CGEventFlags in [.maskControl, .maskAlternate, .maskCommand] {
+            cg.flags = flag
+            checkNative(try XCTUnwrap(NSEvent(cgEvent: cg)))
+        }
+        cg.flags = []
+        cg.setIntegerValueField(.scrollWheelEventScrollCount, value: 1)
+        checkNative(try XCTUnwrap(NSEvent(cgEvent: cg)))
     }
 
     @MainActor func testLocalReverseChangesOnlyDiscreteWheelAndPreservesOriginal() throws {

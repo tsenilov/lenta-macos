@@ -36,6 +36,34 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertTrue(SettingsDestination.results(UUID().uuidString).isEmpty)
     }
 
+    @MainActor func testAliasesPrioritizeControlsAndAllowPageQualifiers() {
+        let cases: [(String, PreferencesView.Page, String)] = [
+            ("автозапуск", .general, "Запускать Lenta при входе в систему"),
+            ("дубликаты", .general, "Сохранять повторные копии отдельно"),
+            ("активный угол", .general, "Открывать панель из угла экрана"),
+            ("OCR", .privacy, "Находить текст внутри изображений"),
+            ("индексация", .privacy, "Область индексации"),
+            ("мышь bundle id", .mouse, "Ввести идентификаторы вручную"),
+            ("приватность bundle id", .privacy, "Ввести идентификаторы вручную"),
+            ("колеса скорость", .mouse, "Скорость колеса"),
+            ("корзина", .data, "Управление диском"),
+            ("автопроверка", .updates, "Проверять автоматически"),
+            ("join group", .sync, "Подключиться к группе"),
+            ("код группы", .sync, "Код группы")
+        ]
+        for (query, page, key) in cases {
+            let first = SettingsDestination.results(query).first
+            XCTAssertEqual(first?.page, page, query)
+            XCTAssertEqual(first?.row, L10n.tr(key), query)
+        }
+        let editors = SettingsDestination.results("bundle id")
+        XCTAssertEqual(Set(editors.map(\.page)), [.privacy, .mouse])
+        XCTAssertEqual(Set(editors.compactMap(\.rowID)).count, 2)
+        let pairing = SettingsDestination.results("сопряжение").first
+        XCTAssertEqual(pairing?.heading, L10n.tr("Защищённая синхронизация"))
+        XCTAssertNil(pairing?.row)
+    }
+
     @MainActor func testSpotlightScopeChoicesRevealTheScopeControl() {
         for key in ["Этот Mac", "Избранное", "Все устройства"] {
             let results = SettingsDestination.results(L10n.tr(key)).filter {

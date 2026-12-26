@@ -47,12 +47,18 @@ final class ScrollbarStyleAnchor: NSView {
         if (horizontalWheel || mouse != nil) && window != nil {
             guard wheelMonitor == nil else { return }
             wheelMonitor = NSEvent.addLocalMonitorForEvents(matching:.scrollWheel) { [weak self] event in
-                guard let self, let scroll = self.enclosingScrollView,
-                      event.window === scroll.window,
+                guard let self, let window = self.window, event.window === window,
+                      self.needsLocalWheelRouting, let scroll = self.enclosingScrollView,
                       scroll.contentView.bounds.contains(scroll.contentView.convert(event.locationInWindow, from: nil)) else { return event }
                 return self.routeWheel(event, in: scroll)
             }
         } else if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor); self.wheelMonitor = nil }
+    }
+
+    // Keep observing while attached so a preference change takes effect on
+    // the next event, even without a SwiftUI refresh of the scroll view.
+    var needsLocalWheelRouting: Bool {
+        horizontalWheel || (mouse?.reverse == true && mouse?.handlesLocalWheel == true)
     }
 
     private func routeWheel(_ event: NSEvent, in scroll: NSScrollView) -> NSEvent? {
@@ -83,9 +89,10 @@ final class ScrollbarStyleAnchor: NSView {
     /// Only discrete mouse-wheel input (or our own smoothed wheel frames) is
     /// remapped, only inside the card viewport. Trackpad axes remain native.
     @discardableResult static func scrollWheelHorizontally(_ event:NSEvent, in scroll:NSScrollView) -> Bool {
+        guard event.type == .scrollWheel else { return false }
         let cg = event.cgEvent
         let ownSmoothWheel = cg?.getIntegerValueField(.eventSourceUserData) == MouseScrollController.marker
-        guard event.type == .scrollWheel, (!event.hasPreciseScrollingDeltas || ownSmoothWheel),
+        guard !event.hasPreciseScrollingDeltas || ownSmoothWheel,
               event.phase.isEmpty, event.momentumPhase.isEmpty,
               (cg?.getIntegerValueField(.scrollWheelEventScrollCount) ?? 0) == 0,
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -110,18 +117,22 @@ final class ScrollbarStyleAnchor: NSView {
             // appearance changes. This pass runs after that synchronous update.
             let alwaysVisible = UserDefaults.standard.string(forKey: "AppleShowScrollBars") == "Always"
             Self.applyStyle(to: scroll, alwaysVisible: alwaysVisible)
-            if let identifier = self.scrollIdentifier {
+            if let identifier = self.scrollIdentifier, scroll.identifier?.rawValue != identifier {
                 scroll.identifier = NSUserInterfaceItemIdentifier(identifier)
             }
         }
     }
 
     static func applyStyle(to scroll: NSScrollView, alwaysVisible: Bool) {
-        scroll.drawsBackground = false
-        scroll.contentView.drawsBackground = false
-        scroll.scrollerStyle = alwaysVisible ? .legacy : .overlay
-        scroll.verticalScroller?.controlSize = .small
-        scroll.horizontalScroller?.controlSize = .small
-        scroll.autohidesScrollers = !alwaysVisible
+        // Compare the live AppKit properties. A cached preference misses a
+        // replacement scroller, while rewriting the style can retile the view.
+        let style: NSScroller.Style = alwaysVisible ? .legacy : .overlay
+        if scroll.scrollerStyle != style { scroll.scrollerStyle = style }
+        let autohide = !alwaysVisible
+        if scroll.autohidesScrollers != autohide { scroll.autohidesScrollers = autohide }
+        if scroll.drawsBackground { scroll.drawsBackground = false }
+        if scroll.contentView.drawsBackground { scroll.contentView.drawsBackground = false }
+        if let vertical = scroll.verticalScroller, vertical.controlSize != .small { vertical.controlSize = .small }
+        if let horizontal = scroll.horizontalScroller, horizontal.controlSize != .small { horizontal.controlSize = .small }
     }
 }

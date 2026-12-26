@@ -6,6 +6,7 @@ import plistlib
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -137,6 +138,65 @@ class HistoryMigrationTests(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError):
                         probe["check_history_migration"](root, original, original_key)
+
+
+class MigratedHistoryTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.case = Path(folder.name)
+        self.local = self.case / "smoke-storage/Local"
+        self.key = self.local / "vault-key.secret"
+        self.old = self.local / "Journal"
+        self.live = self.local / "Journal-v3"
+        self.old.mkdir(parents=True)
+        self.live.mkdir()
+        self.key.write_bytes(b"fixture v3 key")
+        for name in ("insert", "favorite"):
+            (self.old / name).write_bytes(b"original")
+            (self.live / name).write_bytes(b"migrated")
+            (self.live / ("added-" + name)).write_bytes(b"new")
+        self.snapshot = (probe["journal_files"](self.local), probe["history_key_digest"](self.local),
+                         probe["journal_files"](self.local, "Journal-v3"))
+
+    def test_exact_key_archive_and_v3_contents(self):
+        check = probe["check_preserved_history"]
+        check(self.local, *self.snapshot)
+        for file in (self.key, self.old / "insert", self.live / "favorite", self.live / "added-insert",
+                     self.local / "vault-key-migration.secret", self.live / "extra", self.old / ".hidden"):
+            saved = file.read_bytes() if file.exists() else None
+            file.write_bytes(b"changed")
+            with self.subTest(file=file.name), self.assertRaises(RuntimeError):
+                check(self.local, *self.snapshot)
+            if saved is None:
+                file.unlink()
+            else:
+                file.write_bytes(saved)
+        (self.live / "added-favorite").unlink()
+        with self.assertRaises(RuntimeError):
+            check(self.local, *self.snapshot)
+
+    def test_both_favorites_reopened_from_private_copy(self):
+        binary = self.case / "Lenta.app/Contents/MacOS/Lenta"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"fixture executable")
+        verify = probe["check_history"]
+        calls = []
+
+        def observe(app, env, seed, code):
+            self.assertEqual(app, binary)
+            home = Path(env["CFFIXED_USER_HOME"])
+            self.assertEqual(str(home), env["HOME"])
+            self.assertEqual(home.parent, self.case.resolve())
+            probe["check_preserved_history"](home / "Library/Application Support/Lenta/Local", *self.snapshot)
+            calls.append((seed, code))
+
+        with patch.dict(verify.__globals__, verify_clip=observe), patch("builtins.print"):
+            verify(self.case, {}, ("original", "added"), hashlib.sha256(binary.read_bytes()).digest(),
+                   self.snapshot[2])
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0][1], 1)
+        self.assertEqual(calls[1:], [("original", 0), ("added", 0)])
 
 
 class NativeEntryTests(unittest.TestCase):

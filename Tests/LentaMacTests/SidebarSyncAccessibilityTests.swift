@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class SidebarSyncAccessibilityTests: XCTestCase {
     func testSyncSymbolsDistinguishStatesWithoutColor() {
-        let states: [SidebarSyncBadge] = [.local, .signingIn, .recovery, .failed, .syncing, .waiting, .completed(Date())]
+        let states: [SidebarSyncBadge] = [.local, .signingIn, .recovery, .failed, .syncing, .waiting, .pending(21), .awaitingPeer(41), .completed(Date())]
         XCTAssertEqual(Set(states.map(\.symbol)).count, states.count)
         for state in states {
             XCTAssertNotNil(NSImage(systemSymbolName: state.symbol, accessibilityDescription: nil), state.symbol)
@@ -50,6 +50,51 @@ final class SidebarSyncAccessibilityTests: XCTestCase {
                   oldDate.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
         model.auth.signingIn = true
         check("Google Drive", L10n.tr("Вход уже выполняется."))
+    }
+
+    func testQueueReplacesCompletedTimeUntilDrainAndResetsOnErrorsAndContextChange() {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer {
+            pasteboard.releaseGlobally()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let model = AppModel(testDirectory: root, pasteboard: pasteboard, deviceID: "sidebar-queue")
+        model.auth.connected = true
+        let oldDate = Date(timeIntervalSince1970: 1_700_000_000)
+        model.lastSyncedAt = oldDate
+        func report(_ pending: Int) -> SyncReport {
+            SyncReport(downloaded: 0, uploaded: 0, pending: pending, journalCount: 0)
+        }
+        let unpaired = ProtectedCloudSync.ViewState(group: UUID(), trusted: [], candidates: [],
+            pending: 0, confirmed: 0, waitingFor: [])
+        model.recordHistoryProgress(report(0), protectedControls: unpaired)
+        XCTAssertEqual(SidebarSyncBadge(model: model), .awaitingPeer(0))
+        checkButton(model, label: "Google Drive", value: L10n.tr("Ждём второй Mac"))
+        model.recordHistoryProgress(report(41), protectedControls: unpaired)
+        XCTAssertEqual(SidebarSyncBadge(model: model), .awaitingPeer(41))
+        checkButton(model, label: "Google Drive", value: L10n.tr("Ждём второй Mac") + " · " +
+            L10n.tr("Ожидают отправки: {0}", arguments: ["41"]), compact: true)
+        for count in [21, 1] {
+            model.recordHistoryProgress(report(count), protectedControls: nil)
+            XCTAssertEqual(model.lastSyncedAt, oldDate)
+            XCTAssertEqual(SidebarSyncBadge(model: model), .pending(count))
+            checkButton(model, label: "Google Drive",
+                        value: L10n.tr("Ожидают отправки: {0}", arguments: [String(count)]), compact: true)
+        }
+        model.recordHistoryProgress(report(0), protectedControls: nil)
+        XCTAssertNotEqual(model.lastSyncedAt, oldDate)
+        XCTAssertNil(model.pendingSummary)
+        model.recordHistoryProgress(report(1), protectedControls: nil)
+        model.syncFailed = true
+        XCTAssertEqual(SidebarSyncBadge(model: model), .failed)
+        XCTAssertNil(model.pendingSummary)
+        model.syncFailed = false
+        model.recordHistoryProgress(report(1), protectedControls: nil)
+        model.provider = nil
+        XCTAssertNil(model.pendingSummary)
+        XCTAssertEqual(SidebarSyncBadge(model: model), .waiting)
     }
 
     func testAttachmentUploadRefusalAndRetryUpdateTheSidebarStatus() async throws {

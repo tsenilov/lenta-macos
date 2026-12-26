@@ -373,10 +373,12 @@ import LentaCore
             try transport.markApplied(object)
             downloaded += 1
         }
+        try check()
         guard !current.trusted.isEmpty else {
-            return SyncReport(downloaded: downloaded, uploaded: 0, pending: 0, journalCount: objects.count)
+            let waiting = try ownedHistory(session, sharedCollections: sharedCollections).count
+            return SyncReport(downloaded: downloaded, uploaded: 0, pending: waiting, journalCount: objects.count)
         }
-        let uploadedIDs = Set(objects.lazy.filter {
+        var uploadedIDs = Set(objects.lazy.filter {
             $0.sender == current.own && $0.generation == current.generation
         }.map(\.id))
         // A receiving Mac must never re-encrypt an operation from another
@@ -392,9 +394,16 @@ import LentaCore
             // A purge arriving during an upload may remove the captured snapshot.
             guard session.replica.operations[operation.id] == operation else { continue }
             try await transport.write(try Self.encode(operation), id: operation.id, kind: .history)
+            uploadedIDs.insert(operation.id)
             uploaded += 1
         }
-        return SyncReport(downloaded: downloaded, uploaded: uploaded, pending: pending.count - uploaded,
+        try check()
+        guard try trust.status().generation == current.generation else { throw CloudTrustV2.Failure.stale }
+        // Edits and purges can commit while Drive is accepting a batch.
+        let remaining = try ownedHistory(session, sharedCollections: sharedCollections).lazy.filter {
+            !uploadedIDs.contains($0.id)
+        }.count
+        return SyncReport(downloaded: downloaded, uploaded: uploaded, pending: remaining,
                           journalCount: objects.count)
     }
 

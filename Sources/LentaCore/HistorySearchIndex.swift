@@ -74,8 +74,14 @@ package struct HistorySearchIndex: Sendable {
             self.required = required
         }
 
-        package func permits(_ clip: Clip, recognized: (Clip) -> String?) -> Bool {
-            Signature.record(clip, recognized: recognized).permits(required)
+        /// Both layout variants search the same fields and OCR snapshot.
+        /// An unsupported query still goes through the full predicate.
+        package static func permits(_ clip: Clip, primary: Self?, alternate: Self?,
+                                    recognized: (Clip) -> String?) -> (primary: Bool, alternate: Bool) {
+            guard primary != nil || alternate != nil else { return (true, true) }
+            let signature = Signature.record(clip, recognized: recognized)
+            return (primary.map { signature.permits($0.required) } ?? true,
+                    alternate.map { signature.permits($0.required) } ?? true)
         }
     }
 

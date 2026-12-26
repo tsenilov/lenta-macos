@@ -4,6 +4,57 @@ import LentaCore
 @testable import Lenta
 
 final class QuickSearchCandidateTests: XCTestCase {
+    func testLateLiteralOverridesFullLayoutPageButOnlyInScope() async {
+        var replica = Replica(device: "local")
+        func insert(_ text: String, favorite: Bool) -> UUID {
+            let id = UUID()
+            replica.make(.insert(.init(kind: .text, text: text, source: "Editor", deviceName: "Mac",
+                                       fingerprint: id.uuidString)), clipID: id)
+            if favorite { replica.make(.favorite(true), clipID: id) }
+            return id
+        }
+        let converted = (0...QuickSearch.limit).map { insert("привет \($0)", favorite: true) }
+        let literal = insert("GHBDTN", favorite: false)
+        let records = (converted + [literal]).compactMap { replica.clips[$0] }
+        func request(_ scope: QuickSearch.Scope) -> QuickSearch.Request {
+            .init(term: "ghbdtn", scope: scope, rule: nil, available: true, revision: 1, indexGeneration: nil)
+        }
+        let exact = await QuickSearch.results(records, request: request(.all), entries: [:])
+        XCTAssertNil(exact.variant)
+        XCTAssertEqual(exact.rows.map(\.id), [literal])
+        let scoped = await QuickSearch.results(records, request: request(.favorites), entries: [:])
+        XCTAssertEqual(scoped.variant, "привет")
+        XCTAssertEqual(scoped.rows.map(\.id), Array(converted.prefix(QuickSearch.limit)))
+    }
+
+    func testLayoutHonorsCompositeOCRFingerprintAndExplicitWordMode() async {
+        var replica = Replica(device: "local")
+        let composite = UUID(), scan = UUID()
+        replica.make(.insert(.init(kind: .text, text: "Summary", source: "Notes", deviceName: "Mac",
+                                   fingerprint: "summary", additionalItems: [
+                                       ClipItem(representations: [:], text: "привет мир")
+                                   ])), clipID: composite)
+        replica.make(.insert(.init(kind: .image, text: "Scan", source: "Notes", deviceName: "Mac",
+                                   fingerprint: "current")), clipID: scan)
+        let records = [composite, scan].compactMap { replica.clips[$0] }
+        var input = QuickSearch.Request(term: "ghbdtn vbh", scope: .all, rule: nil, available: true,
+                                        revision: 1, indexGeneration: UUID())
+        let stale = await QuickSearch.results(records, request: input, entries: [
+            scan: .init(fingerprint: "old", text: input.term, formatVersion: 2)
+        ])
+        XCTAssertEqual(stale.rows.map(\.id), [composite])
+        XCTAssertEqual(stale.variant, "привет мир")
+        let literal = await QuickSearch.results(records, request: input, entries: [
+            scan: .init(fingerprint: "current", text: input.term, formatVersion: 2)
+        ])
+        XCTAssertEqual(literal.rows.map(\.id), [scan])
+        XCTAssertNil(literal.variant)
+        input.allWords = true
+        let words = await QuickSearch.results(records, request: input, entries: [:])
+        XCTAssertTrue(words.rows.isEmpty)
+        XCTAssertNil(words.variant)
+    }
+
     func testOrderedResultsMatchFullPredicateAcrossFieldsAndUnicode() async {
         var replica = Replica(device: "local")
         @discardableResult

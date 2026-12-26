@@ -354,7 +354,9 @@ Turn the switch off on any Mac to keep its current settings and customize it ind
 
 ### Sync status and folder
 
-In the sidebar, a clock means waiting, circular arrows mean syncing and a triangle means an error. A checkmark and time show the last successful sync. If Lenta reports incomplete sign-out, check the connection after restarting. Your local history and favorites stay on the Mac.
+The sidebar uses a clock for waiting, circular arrows for syncing, and a triangle for errors. The number beside the up arrow shows how many changes are waiting to upload. A checkmark appears when the exchange finishes. If Lenta reports incomplete sign-out, check the connection after restarting. Your local history and favorites stay on the Mac.
+
+Open **Protected Sync** to manage device access. The group shares each Mac’s new items after it joins. Previously saved history stays on that Mac. **Waiting for another Mac** means another device needs to join the group and confirm pairing. After revoking access, Lenta shows which remaining Macs still need to confirm the key change.
 
 The Mac name, folder selection and device storage are available directly on the Sync page. The default is hidden **appDataFolder**, outside My Drive. Choose **Connect and choose a folder…** at first connection or **Sync a specific folder…**
 later to select a normal folder. Google grants separate limited folder access;

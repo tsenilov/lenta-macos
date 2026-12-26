@@ -229,18 +229,9 @@ struct BackupPreferencesView: View {
     var body: some View {
         SettingsCard(L10n.tr("Только настройки"), icon: "externaldrive.badge.timemachine", help: [
             L10n.tr("Локальная копия настроек защищена отдельным паролем. Сохраните его отдельно. Старые файлы JSON открываются без пароля."),
-            L10n.tr("Импортировать и экспортировать настройки можно без подключения к Google Drive.")
+            L10n.tr("Импортировать и экспортировать настройки можно без подключения к Google Drive."),
+            L10n.tr("Не отправляйте файл настроек другим людям. Он содержит имя Mac и список исключений.")
         ]) {
-            SettingsSwitch(title: L10n.tr("Каждый день на Google Drive"), isOn: $model.automaticSettingsBackups, hint: L10n.tr("Ежедневная копия настроек на Google Drive"))
-            if !model.canUseGoogleDrive {
-                Text(L10n.tr("Подключите Google Drive.")).font(.caption).foregroundStyle(.secondary)
-            }
-            Divider()
-            PreferenceActions {
-                Button(L10n.tr("Создать копию сейчас")) { Task { await model.synchronize(forceBackup: true) } }.settingsRow(L10n.tr("Создать копию сейчас"))
-                Button(L10n.tr("Копии на Google Drive…")) { loadCloud() }.settingsRow(L10n.tr("Копии на Google Drive…"))
-            }.disabled(!driveReady)
-            Divider()
             if let localAction {
                 passwordForm(localAction)
             } else {
@@ -253,8 +244,16 @@ struct BackupPreferencesView: View {
                         .settingsRow(L10n.tr("Восстановить из файла…"))
                 }.disabled(loading)
             }
-            Text(L10n.tr("Не отправляйте файл настроек другим людям. Он содержит имя Mac и список исключений."))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            SettingsSwitch(title: L10n.tr("Каждый день на Google Drive"), isOn: $model.automaticSettingsBackups,
+                           hint: L10n.tr("Ежедневная копия настроек на Google Drive"))
+            PreferenceActions {
+                Button(L10n.tr("Создать копию сейчас")) { Task { await model.synchronize(forceBackup: true) } }.settingsRow(L10n.tr("Создать копию сейчас"))
+                Button(L10n.tr("Копии на Google Drive…")) { loadCloud() }.settingsRow(L10n.tr("Копии на Google Drive…"))
+            }.disabled(!driveReady)
+            if !model.canUseGoogleDrive {
+                Text(L10n.tr("Подключите Google Drive.")).font(.caption).foregroundStyle(.secondary)
+            }
             if let date = model.lastSettingsBackup {
                 Text(L10n.tr("Последняя копия: ") + date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
                     .font(.caption).foregroundStyle(.secondary)
