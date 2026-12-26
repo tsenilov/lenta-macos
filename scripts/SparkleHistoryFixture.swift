@@ -4,15 +4,25 @@ import LentaCore
 /// Linked only to the previous checkout. Lenta itself migrates the profile
 /// between these two calls, using its synchronous --verify-preserved-clip entry.
 @main @MainActor enum SparkleHistoryFixture {
-    static func main() throws {
+    static func main() {
+        do { try seed() }
+        catch { fputs("History fixture failed: \(error)\n", stderr); exit(1) }
+    }
+
+    static func seed() throws {
         let args = CommandLine.arguments
         let root = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath().deletingLastPathComponent()
         let home = root.appendingPathComponent("seed-home")
         let local = home.appendingPathComponent("Library/Application Support/Lenta/Local")
         guard args.count == 3, let clip = UUID(uuidString: args[2]),
-              root.lastPathComponent.hasPrefix("org.lenta.qa.sparkle."),
-              ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == home.path,
-              local.resolvingSymlinksInPath().path == local.path else { throw HistoryError.invalidOperation }
+              root.lastPathComponent.hasPrefix("org.lenta.qa.sparkle.") else { throw LentaError.message("invalid case") }
+        // Foundation can shorten /private/var to /var for the resolved executable.
+        let env = ProcessInfo.processInfo.environment
+        guard let fixed = env["CFFIXED_USER_HOME"], env["HOME"] == fixed,
+              URL(fileURLWithPath: fixed).resolvingSymlinksInPath().path == home.path else {
+            throw LentaError.message("invalid home")
+        }
+        guard local.resolvingSymlinksInPath().path == local.path else { throw LentaError.message("invalid local") }
         let keys: HistoryKeys
         switch args[1] {
         case "legacy":
