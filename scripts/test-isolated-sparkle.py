@@ -210,6 +210,32 @@ class NativeEntryTests(unittest.TestCase):
     def test_exact_native_handoff(self):
         probe["check_handoff"](self.event, 111, self.resumed, self.digest)
 
+    def test_history_only_handoff_requires_exact_diagnostic_and_favorite(self):
+        with tempfile.TemporaryDirectory() as folder:
+            case = Path(folder)
+            launched = case / "launched.pid"
+            launched.write_text("333")
+            event = dict(self.event, result="LENTA_UPDATE_HISTORY_PRESERVED", favorite="added")
+            check = probe["check_history_handoff"]
+            self.assertEqual(check(case, event, 111, self.digest, "added"), self.resumed)
+            for key, value in [("favorite", "original"), ("result", "LENTA_NORMAL_LAUNCH_OK"),
+                               ("host", 444), ("previous", 222), ("probe", 111), ("binary", "changed")]:
+                with self.subTest(key=key), self.assertRaises(RuntimeError):
+                    check(case, {**event, key: value}, 111, self.digest, "added")
+            launched.write_text("999")
+            with self.assertRaises(RuntimeError):
+                check(case, event, 111, self.digest, "added")
+            launched.write_text("333")
+            (case / "reopened.json").touch()
+            with self.assertRaises(RuntimeError):
+                check(case, event, 111, self.digest, "added")
+
+    def test_history_only_requires_separate_native_host(self):
+        with self.assertRaises(RuntimeError):
+            probe["exercise"](None, None, None, native_entry=True, history_only=True)
+        with self.assertRaises(RuntimeError):
+            probe["exercise"](None, None, None, hosts=["old", "new"], history_only=True)
+
     def test_wrong_version_process_or_binary(self):
         for key, value in [("previous", 999), ("probe", 111), ("probe", 333), ("probe", 0),
                            ("probe", 222.0), ("host", 111), ("host", 444), ("version", "0.0.0"),

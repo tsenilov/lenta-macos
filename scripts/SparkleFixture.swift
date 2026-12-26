@@ -87,8 +87,21 @@ import Sparkle
         else { stop("missing private restart fixture") }
         let app = Process()
         app.executableURL = binary
-        app.arguments = ["--smoke-test-output", output.path, "-recordingEnabled", "NO",
-                         "-mouse.enabled", "NO", "-updates.automatic", "NO"]
+        let historyOnly = Bundle.main.infoDictionary?["FixtureHistoryOnly"] as? Bool == true
+        let pipe = Pipe()
+        var args = ["--smoke-test-output", output.path]
+        if historyOnly {
+            let text = try String(contentsOf: root.appendingPathComponent("history-id"), encoding: .utf8)
+            let storage = home.appendingPathComponent("Library/Application Support/Lenta")
+            guard UUID(uuidString: text) != nil, storage.resolvingSymlinksInPath().path == storage.path,
+                  !FileManager.default.fileExists(atPath: storage.path) else { stop("invalid history fixture") }
+            try FileManager.default.createDirectory(at: storage.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: root.appendingPathComponent("smoke-storage"), to: storage)
+            args = ["--verify-preserved-clip", text]
+            app.standardOutput = pipe
+        }
+        app.arguments = args + ["-recordingEnabled", "NO", "-mouse.enabled", "NO", "-updates.automatic", "NO"]
         app.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path,
                            "TMPDIR": temporary.path + "/", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         app.currentDirectoryURL = temporary
@@ -106,8 +119,15 @@ import Sparkle
             stop("installed application timed out")
         }
         guard app.terminationReason == .exit, app.terminationStatus == 0 else { stop("installed app failed") }
-        let event: [String: Any] = ["previous": priorPID, "probe": pid, "host": app.processIdentifier,
+        var event: [String: Any] = ["previous": priorPID, "probe": pid, "host": app.processIdentifier,
                                     "version": version, "binary": digest.base64EncodedString()]
+        if historyOnly {
+            let result = pipe.fileHandleForReading.readDataToEndOfFile()
+            guard String(decoding: result, as: UTF8.self).split(separator: "\n").contains("LENTA_UPDATE_HISTORY_PRESERVED")
+            else { stop("installed app did not verify history") }
+            event["favorite"] = args[1]
+            event["result"] = "LENTA_UPDATE_HISTORY_PRESERVED"
+        }
         try JSONSerialization.data(withJSONObject: event).write(to: root.appendingPathComponent("handoff.json"),
                                                                options: .withoutOverwriting)
     }

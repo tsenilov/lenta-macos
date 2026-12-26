@@ -67,7 +67,7 @@ def compile_probe(products, work, source_root=ROOT):
 
 
 def bundle(path, products, binary, identifier, pubkey, version, build, *, separate_host=False,
-           app_root=None, launcher=None, native_entry=False):
+           app_root=None, launcher=None, native_entry=False, history_only=False):
     contents = path / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
@@ -87,6 +87,7 @@ def bundle(path, products, binary, identifier, pubkey, version, build, *, separa
     if separate_host:
         info["FixtureSeparateHost"] = True
         info["FixtureNativeEntry"] = native_entry
+        info["FixtureHistoryOnly"] = history_only
     if app_root:
         info["SURelaunchHostBundle"] = not native_entry
         if not native_entry:
@@ -223,14 +224,14 @@ for location in [FileManager.SearchPathDirectory.applicationSupportDirectory, .c
     return env, clips
 
 
-def check_history(case, environment, clips, expected, migrated_journal=None):
+def check_history(case, environment, clips, expected, migrated_journal=None, *, source=None):
     binary = case / "Lenta.app/Contents/MacOS/Lenta"
     require(hashlib.sha256(binary.read_bytes()).digest() == expected, "wrong executable on disk")
     # Smoke UI startup defers history loading. Use the synchronous verification
     # entry point with a fresh isolated copy of the exact current smoke journal.
     with tempfile.TemporaryDirectory(dir=case) as private:
         home = Path(private).resolve()
-        source = case / "smoke-storage"
+        source = source or case / "smoke-storage"
         storage = home / "Library/Application Support/Lenta"
         shutil.copytree(source, storage)
         local = storage / "Local"
@@ -298,12 +299,13 @@ def fixture_feed(case, identifier, endpoint, data, signature, signer):
 
 
 def exercise(products, work, binary, hosts=None, *, native_entry=False,
-             expect_history_migration=False, already_migrated=False):
+             expect_history_migration=False, already_migrated=False, history_only=False):
+    require(not history_only or (hosts and native_entry), "history-only requires separate native hosts")
     with ExitStack() as stack:
-        exercise_with_server(products, work, binary, hosts, native_entry, stack, expect_history_migration, already_migrated)
+        exercise_with_server(products, work, binary, hosts, native_entry, stack, expect_history_migration, already_migrated, history_only)
 
 
-def exercise_with_server(products, work, binary, hosts, native_entry, stack, expect_history_migration, already_migrated):
+def exercise_with_server(products, work, binary, hosts, native_entry, stack, expect_history_migration, already_migrated, history_only):
     identifier = "org.lenta.qa.sparkle." + uuid.uuid4().hex
     case = work / identifier
     old, new = case / "Probe.app", case / "candidate/Probe.app"
@@ -315,7 +317,7 @@ def exercise_with_server(products, work, binary, hosts, native_entry, stack, exp
             key = signer.stdout.readline().strip()
             require(len(base64.b64decode(key, validate=True)) == 32, "missing disposable public key")
             bundle(old, products, binary, identifier, key, "0.0.0", 1, separate_host=bool(hosts),
-                   native_entry=native_entry)
+                   native_entry=native_entry, history_only=history_only)
             if hosts:
                 launcher = None
                 if not native_entry:
@@ -355,6 +357,8 @@ def exercise_with_server(products, work, binary, hosts, native_entry, stack, exp
     check_archive_signature(case, archive, key, signature)
     if hosts:
         env, clips = prepare_history(case, hosts[0], already_migrated)
+        if history_only:
+            (case / "history-id").write_text(clips[-1])
         local = case / "smoke-storage/Local"
         initial = journal_files(local)
         require(len(initial) == 2, "unexpected seeded journal")
@@ -369,21 +373,28 @@ def exercise_with_server(products, work, binary, hosts, native_entry, stack, exp
         check_history(case, env, clips, before, active)
     original = journal_files(case)
     require(len(original) == 2, "expected one insertion and a favorite")
-    with observe_panel(case, old, enabled=bool(hosts)) as observation:
+    with observe_panel(case, old, enabled=bool(hosts) and not history_only) as observation:
         exercise_one(case, identifier, key, data, hits, valid_feed, reject=False, previous=previous,
-                     native_digest=after if native_entry else None, observation=observation)
+                     native_digest=after if native_entry else None, observation=observation,
+                     history_id=clips[-1] if history_only else None)
     require(journal_files(case) == original, "replacement changed the encrypted journal")
     print("LENTA_SPARKLE_JOURNAL_OK", len(original), flush=True)
     if hosts:
+        source = case / "smoke-storage"
+        if history_only:
+            check_preserved_history(local, initial, initial_key, active)
+            source = case / "home/Library/Application Support/Lenta"
+            local = source / "Local"
         if expect_history_migration:
             active = check_history_migration(local, initial, initial_key)
             print("LENTA_SPARKLE_HISTORY_MIGRATION_OK", len(active), flush=True)
         else:
             check_preserved_history(local, initial, initial_key, active)
-        check_history(case, env, clips, after, active)
+        check_history(case, env, clips, after, active, source=source)
         if already_migrated:
             print("LENTA_SPARKLE_MIGRATED_HISTORY_OK", len(active), flush=True)
-        print("LENTA_FULL_HOST_OK", json.dumps(dict(previous=previous, current=CONFIG,
+        marker = "LENTA_HISTORY_HOST_OK" if history_only else "LENTA_FULL_HOST_OK"
+        print(marker, json.dumps(dict(previous=previous, current=CONFIG, ui_verified=not history_only,
               before=before.hex(), after=after.hex(), journal_files=len(initial),
               history_migration=expect_history_migration, already_migrated=already_migrated,
               relaunched="Probe then Lenta" if native_entry else "Lenta via SmokeLauncher",
@@ -500,8 +511,16 @@ def check_observation(observed, reopened, initial):
             "panel observation does not match the relaunched process")
 
 
+def check_history_handoff(case, event, previous_pid, digest, history_id):
+    require(not (case / "reopened.json").exists() and event.get("result") == "LENTA_UPDATE_HISTORY_PRESERVED"
+            and event.get("favorite") == history_id, "missing installed history verification")
+    resumed = dict(pid=int((case / "launched.pid").read_text()), version=CONFIG["version"])
+    check_handoff(event, previous_pid, resumed, digest)
+    return resumed
+
+
 def exercise_one(case, identifier, key, data, hits, feed, reject, *, previous=None,
-                 native_digest=None, observation=None):
+                 native_digest=None, observation=None, history_id=None):
     launcher = case / "Probe.app"
     old = case / "Lenta.app" if previous else launcher
     initial = previous or {"version":"0.0.0", "build":1}
@@ -537,8 +556,13 @@ def exercise_one(case, identifier, key, data, hits, feed, reject, *, previous=No
         completion = case / "handoff.json" if native_digest else relaunch
         while not completion.exists() and time.monotonic() < end:
             time.sleep(0.1)
-        resumed = launch_report(relaunch, "replacement") if previous else receipt(relaunch)
-        if previous:
+        if history_id is not None:
+            check_entry(old)
+            event = receipt(completion)
+            resumed = check_history_handoff(case, event, process.pid, native_digest, history_id)
+            print("LENTA_HISTORY_HANDOFF", json.dumps(event), flush=True)
+        elif previous:
+            resumed = launch_report(relaunch, "replacement")
             print("LENTA_REOPEN_UI", json.dumps(resumed), flush=True)
             check_reopened(case, resumed, process.pid)
             if native_digest:
@@ -555,6 +579,7 @@ def exercise_one(case, identifier, key, data, hits, feed, reject, *, previous=No
             else:
                 raise RuntimeError("reopened Lenta did not exit")
         else:
+            resumed = receipt(relaunch)
             require(resumed.get("state") == "reopened" and resumed["pid"] != process.pid
                     and resumed["version"] == CONFIG["version"], "new process did not reopen history")
     run("codesign", "--verify", "--deep", "--strict", old)
@@ -577,12 +602,16 @@ def main():
                         help="also install and run full, locally built Lenta executables in separate test bundles")
     parser.add_argument("--native-entry", action="store_true",
                         help="restart Probe via Sparkle and run installed Lenta directly with a private profile")
+    parser.add_argument("--history-only", action="store_true",
+                        help="after Sparkle relaunch run installed Lenta's history diagnostic without testing its UI")
     history = parser.add_mutually_exclusive_group()
     history.add_argument("--expect-migrated-history", action="store_true",
                          help="migrate with the previous host, add a v3-only favorite and preserve both journals")
     history.add_argument("--expect-history-migration", action="store_true",
                         help="require the installed binary to migrate the legacy fixture and preserve both journals")
     args = parser.parse_args()
+    if args.history_only and not args.native_entry:
+        parser.error("--history-only requires --native-entry and --host-checkouts")
     if args.native_entry and not args.host_checkouts:
         parser.error("--native-entry requires --host-checkouts")
     if args.expect_migrated_history and not args.host_checkouts:
@@ -601,9 +630,10 @@ def main():
         binary = compile_probe(products, work, hosts[1] if hosts else ROOT)
         def verify():
             exercise(products, work, binary, hosts, native_entry=args.native_entry,
-                     expect_history_migration=args.expect_history_migration, already_migrated=args.expect_migrated_history)
+                     expect_history_migration=args.expect_history_migration, already_migrated=args.expect_migrated_history,
+                     history_only=args.history_only)
 
-        if hosts:
+        if hosts and not args.history_only:
             verify_when_idle(verify)
         else:
             verify()
