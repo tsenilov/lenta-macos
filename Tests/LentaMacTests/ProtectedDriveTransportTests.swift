@@ -136,7 +136,7 @@ final class ProtectedDriveTransportTests: XCTestCase {
         let gate: CloudPublicationGate
         var active = true
 
-        init(group: UUID, device: String, location: DriveLocation = .hidden) throws {
+        init(group: UUID?, device: String, location: DriveLocation = .hidden) throws {
             store = try LocalSecretStore(directory: root)
             _ = try store.historyKeys()
             auth = GoogleOAuth(loadSavedCredentials: false, secrets: store)
@@ -144,9 +144,11 @@ final class ProtectedDriveTransportTests: XCTestCase {
                 expiresAt: Date().addingTimeInterval(3600)), accountID: "synthetic-group")
             let account = try XCTUnwrap(auth.revisionScope)
             trust = try CloudTrustV2(account: account, folder: location.folderID, store: store)
-            _ = try trust.switchGroup(to: group, replacing: nil, historyDeviceID: device)
             gate = try auth.publicationGate()
-            try gate.acknowledge(gate.blockLegacyWrites())
+            if let group {
+                _ = try trust.switchGroup(to: group, replacing: nil, historyDeviceID: device)
+                try gate.acknowledge(gate.blockLegacyWrites())
+            }
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [ProtectedDriveHTTP.self]
             drive = GoogleDriveProvider(auth: auth, location: location, session: URLSession(configuration: config), tokenOverride: { "fixture" })
@@ -171,6 +173,36 @@ final class ProtectedDriveTransportTests: XCTestCase {
         try second.trust.approve(a, request: one.request, confirmedFingerprint: two.fingerprint)
         try first.advance()
         try second.advance()
+    }
+
+    @MainActor func testJoinPreviewRequiresMatchingAdvertisementWithoutActivating() async throws {
+        let server = Server()
+        ProtectedDriveHTTP.reply = server.handle
+        defer { ProtectedDriveHTTP.reply = nil }
+        let group = UUID()
+        let creator = try Client(group: group, device: "creator")
+        let reader = try Client(group: nil, device: "reader")
+        let other = try Client(group: nil, device: "other", location: DriveLocation(folderID: "test-folder", name: "test"))
+        let empty = try await ProtectedDriveTransport.hasAdvertisement(group: group, drive: reader.drive) { true }
+        XCTAssertFalse(empty)
+        try await creator.transport().advertise()
+        let posts = server.posts
+        let wrong = try await ProtectedDriveTransport.hasAdvertisement(group: UUID(), drive: reader.drive) { true }
+        let elsewhere = try await ProtectedDriveTransport.hasAdvertisement(group: group, drive: other.drive) { true }
+        let found = try await ProtectedDriveTransport.hasAdvertisement(group: group, drive: reader.drive) { true }
+        XCTAssertFalse(wrong)
+        XCTAssertFalse(elsewhere)
+        XCTAssertTrue(found)
+        let id = try XCTUnwrap(server.files.keys.first)
+        server.files[id]?.bytes = Data("{}".utf8)
+        do {
+            _ = try await ProtectedDriveTransport.hasAdvertisement(group: group, drive: reader.drive) { true }
+            XCTFail("Accepted invalid presence")
+        } catch is DecodingError {}
+        XCTAssertEqual(server.posts, posts)
+        XCTAssertNil(try reader.trust.currentStatus())
+        XCTAssertFalse(try ProtectedCloudSync.activationPending(trust: reader.trust, store: reader.store))
+        try reader.gate.finish(reader.gate.beginLegacyWrite(), statusCode: 201)
     }
 
     @MainActor func testUnknownOutcomePersistsUntilExactRemoteReadAndDoesNotRetry() async throws {

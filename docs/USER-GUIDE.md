@@ -356,7 +356,7 @@ Turn the switch off on any Mac to keep its current settings and customize it ind
 
 The sidebar uses a clock for waiting, circular arrows for syncing, and a triangle for errors. The number beside the up arrow shows how many changes are waiting to upload. A checkmark appears when the exchange finishes. If Lenta reports incomplete sign-out, check the connection after restarting. Your local history and favorites stay on the Mac.
 
-Open **Protected Sync** to manage device access. The group shares each Mac’s new items after it joins. Previously saved history stays on that Mac. **Waiting for another Mac** means another device needs to join the group and confirm pairing. After revoking access, Lenta shows which remaining Macs still need to confirm the key change.
+Open **Protected sync** to manage device access. Choose **Create protected group** on the first Mac only. On each additional Mac, choose **Join group** and enter the group code from the first Mac. Use the same Google account and Drive folder. Wait for the first Mac to sync before joining. Creating or joining a group stops the previous sync on that Mac. The group shares each Mac’s new items after it joins. Previously saved history stays on that Mac. **Waiting for another Mac** means another device needs to join the group and confirm pairing. After revoking access, Lenta shows which remaining Macs still need to confirm the key change.
 
 The Mac name, folder selection and device storage are available directly on the Sync page. The default is hidden **appDataFolder**, outside My Drive. Choose **Connect and choose a folder…** at first connection or **Sync a specific folder…**
 later to select a normal folder. Google grants separate limited folder access;
@@ -400,13 +400,21 @@ If an error appears on the shelf or in Disk space and Trash, choose **Details** 
 | Clipboard images/text | Not included | Included |
 | Credentials/private keys | Not included | Not included |
 | Protection | Plain local JSON, encrypted new Drive copies | Separate recovery password; not the local device key |
-| Drive retention | Last 7 per Mac | Last 3 complete copies per Mac |
+| Drive retention outside a protected group | Last 7 per Mac | Last 3 complete copies per Mac |
 | Restore behavior | Apply settings after confirmation | Merge history/collections; keep current settings and Google connection |
 
-Each Mac manages its own full archives on Drive. After verifying a new backup,
+Outside a protected group, each Mac manages its own full archives on Drive. After verifying a new backup,
 Lenta keeps it and the two most recent previous backups from that Mac.
 If a backup’s file list is unreadable, cleanup pauses for that Mac only.
 The restore list still shows readable archives from all your Macs.
+
+**In a protected group**, choose **On this Mac…** for a full local archive.
+A protected Drive archive includes only items created on the Mac that made the
+backup after it joined the group. It excludes earlier history and items from
+other devices. Recovery requires both the password and a Mac that already has
+access to that backup. Save a full local archive before retiring your last
+authorized Mac. Lenta does not automatically delete protected Drive archives
+or protected settings backups. The limits of three and seven do not apply.
 
 Use **Data and backups** to export local JSON, save settings to Drive or restore a copy.
 Daily settings backups require opt-in. Previously saved choices are preserved.
@@ -421,7 +429,9 @@ This Mac keeps its settings. New archives retain deletion markers without delete
 If history changes during preparation, restore stops and asks you to pause
 recording and retry. A pending recovery error may require restarting Lenta;
 preserve the data directories. Do not replace them manually while a restore is
-pending. Automatic full Drive copies are off until configured. Forgetting the
+pending. Automatic Drive archives are off until configured. When enabled, Lenta
+backs up during sync once at least 24 hours have passed since the previous
+successful backup. Lenta must be running and connected to Drive. Forgetting the
 saved backup password disables automatic copies without deleting history or
 existing archives.
 

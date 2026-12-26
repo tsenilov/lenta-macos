@@ -2584,6 +2584,10 @@ import UniformTypeIdentifiers
         await changeProtectedSync(initialGroup: group) { _ in }
     }
 
+    func joinProtectedSync(group: UUID) async -> Bool {
+        await changeProtectedSync(initialGroup: group, joining: true) { _ in }
+    }
+
     func proveProtectedPairing(_ peer: ProtectedCloudSync.Peer) async {
         await changeProtectedSync { connection in try await connection.prove(to: peer) }
     }
@@ -2596,10 +2600,10 @@ import UniformTypeIdentifiers
         await changeProtectedSync { connection in try await connection.remove(device) }
     }
 
-    private func changeProtectedSync(initialGroup: UUID? = nil,
-                                     _ change: (ProtectedCloudSync) async throws -> Void) async {
+    @discardableResult private func changeProtectedSync(initialGroup: UUID? = nil, joining: Bool = false,
+                                     _ change: (ProtectedCloudSync) async throws -> Void) async -> Bool {
         guard canUseGoogleDrive, !syncing, !changingDriveLocation, !archiveBusy, !settingsCloudBusy,
-              !temporaryStorage, let drive = provider as? GoogleDriveProvider else { return }
+              !temporaryStorage, let drive = provider as? GoogleDriveProvider else { return false }
         syncing = true
         resetHistoryProgress()
         defer { syncing = false; scheduleSync(after: 20) }
@@ -2611,7 +2615,23 @@ import UniformTypeIdentifiers
             }
             try await verifyFolderTrust()
             let trust = try protectedTrust(for: drive)
-            if try initialGroup != nil || ProtectedCloudSync.activationPending(trust: trust, store: secrets) {
+            let pending = try ProtectedCloudSync.activationPending(trust: trust, store: secrets)
+            if joining, let group = initialGroup, !pending {
+                let generation = auth.generation
+                let location = driveLocation
+                let enabled: @MainActor () -> Bool = { [weak self] in
+                    guard let self else { return false }
+                    return self.auth.generation == generation && self.driveLocation == location &&
+                        (self.provider as? GoogleDriveProvider) === drive && self.canUseGoogleDrive && !self.temporaryStorage
+                }
+                let found = try await ProtectedDriveTransport.hasAdvertisement(group: group, drive: drive, isEnabled: enabled)
+                try Task.checkCancellation()
+                guard enabled() else { throw CancellationError() }
+                guard found else {
+                    throw LentaError.message(L10n.tr("Группа не найдена. Проверьте код, аккаунт и папку Google Drive. На другом Mac дождитесь завершения синхронизации."))
+                }
+            }
+            if initialGroup != nil || pending {
                 guard let session else { throw HistoryError.invalidOperation }
                 try ProtectedCloudSync.activate(trust: trust, gate: auth.publicationGate(), store: secrets,
                     group: initialGroup, device: deviceID, clock: session.replica.clock,
@@ -2624,11 +2644,13 @@ import UniformTypeIdentifiers
             deviceTrustNotice = nil
             status = L10n.tr("Защищённая синхронизация")
             syncFailed = false
+            return true
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             syncFailed = true
             self.error = error.localizedDescription
             recordGoogleRecoveryState()
+            return false
         }
     }
 
@@ -2813,7 +2835,7 @@ import UniformTypeIdentifiers
                         syncing = false
                         do { try await saveArchiveToDrive() }
                         catch {
-                            archiveStatus = L10n.tr("Полная копия не сохранена: ") + error.localizedDescription
+                            archiveStatus = L10n.tr("Защищённая копия") + " · " + error.localizedDescription
                             lastArchiveAttempt = Date()
                         }
                     }
@@ -3130,9 +3152,12 @@ import UniformTypeIdentifiers
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LentaBackup-"+UUID().uuidString)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         defer { try? FileManager.default.removeItem(at:directory); archiveBusy = false; recordGoogleRecoveryState() }
-        archiveBusy = true; archiveStatus = L10n.tr("Скачиваем и проверяем полную копию…")
+        let isProtected = ProtectedCloudBackups.contains(copy.id)
+        archiveBusy = true
+        archiveStatus = isProtected ? L10n.tr("Защищённая копия") + " · " + L10n.tr("Загрузка…")
+            : L10n.tr("Скачиваем и проверяем полную копию…")
         let file = directory.appendingPathComponent("history.lentabackup")
-        if ProtectedCloudBackups.contains(copy.id) {
+        if isProtected {
             guard let protected = try configuredProtectedConnection() else { throw HistoryError.invalidOperation }
             try await protected.downloadArchive(copy, to: file)
         } else {

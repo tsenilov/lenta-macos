@@ -67,7 +67,7 @@ struct FullArchivePreferencesView: View {
                 Text(model.archiveStatus).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             if let date = model.lastArchiveBackup {
-                Text(L10n.tr("Последняя полная копия: ") + formatted(date)).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.tr("Последняя копия: ") + formatted(date)).font(.caption).foregroundStyle(.secondary)
             }
         }
         .alert(L10n.tr("Забыть сохранённый пароль копий"), isPresented: $confirmingForget) {
@@ -102,13 +102,14 @@ struct FullArchivePreferencesView: View {
                 .settingsRow(L10n.tr("Восстановить из файла…"))
         }
         Divider()
+        if model.protectedSyncState != nil { protectedDetails }
         SettingsSwitch(title: L10n.tr("Каждый день на Google Drive"), isOn: Binding(
             get: { model.automaticArchiveBackups },
             set: { enabled in
                 if enabled { configuringSchedule = true }
                 else { model.automaticArchiveBackups = false }
             }
-        ), hint: L10n.tr("Ежедневная полная копия на Google Drive")).disabled(busy)
+        ), hint: L10n.tr("Ежедневная копия на Google Drive")).disabled(busy)
         PreferenceActions {
             Button(L10n.tr("Копии на Google Drive…")) {
                 perform {
@@ -143,11 +144,17 @@ struct FullArchivePreferencesView: View {
         }
     }
 
+    private var protectedDetails: some View {
+        Text(L10n.tr("На диске сохраняется полный архив. В защищённую копию на Google Drive входят только записи, созданные на этом Mac после подключения к группе. Для восстановления нужны пароль и Mac, у которого уже есть доступ к копии."))
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder private var creation: some View {
-        description(L10n.tr("Создать копию"), L10n.tr("История, изображения, избранное, коллекции и настройки в одном зашифрованном файле. Пароль восстановления независим от ключа этого Mac; сохраните его отдельно. Токены Google и приватные ключи в файл не попадают."))
         if model.protectedSyncState != nil {
-            Text(L10n.tr("В защищённой группе Google Drive хранит только новые записи, созданные на этом Mac. Полную историю можно сохранить на диск."))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(L10n.tr("Создать копию")).fontWeight(.medium).accessibilityAddTraits(.isHeader)
+            protectedDetails
+        } else {
+            description(L10n.tr("Создать копию"), L10n.tr("История, изображения, избранное, коллекции и настройки в одном зашифрованном файле. Пароль восстановления независим от ключа этого Mac; сохраните его отдельно. Токены Google и приватные ключи в файл не попадают."))
         }
         newPasswordFields
         PreferenceActions {
@@ -168,13 +175,14 @@ struct FullArchivePreferencesView: View {
 
     private var scheduleDetails: String {
         if model.protectedSyncState != nil {
-            return L10n.tr("Пароль хранится зашифрованным на этом Mac. Защищённые копии создаются раз в сутки и остаются на Google Drive.")
+            return L10n.tr("При работающей Lenta копии создаются раз в сутки без автоматической очистки. Пароль хранится зашифрованным на этом Mac. Сохраните его отдельно.")
         }
         return L10n.tr("После включения пароль хранится зашифрованным только на этом Mac. Сохраните его отдельно: он не восстанавливается из Google. Копия создаётся раз в сутки при работающей Lenta; храним последние три полные копии каждого Mac.")
     }
 
     @ViewBuilder private var scheduleForm: some View {
-        description(L10n.tr("Ежедневная полная копия на Google Drive"), scheduleDetails)
+        description(L10n.tr("Ежедневная копия на Google Drive"), scheduleDetails)
+        if model.protectedSyncState != nil { protectedDetails }
         if !model.canUseGoogleDrive {
             Text(L10n.tr("Подключите Google Drive.")).font(.caption).foregroundStyle(.secondary)
         }
@@ -200,6 +208,9 @@ struct FullArchivePreferencesView: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(copy.index.device)
+                    if ProtectedCloudBackups.contains(copy.id) {
+                        Text(L10n.tr("Защищённая копия")).foregroundStyle(.secondary)
+                    }
                     Text(formatted(copy.index.createdAt)).foregroundStyle(.secondary)
                 }.font(.caption)
                 Spacer()
@@ -221,6 +232,7 @@ struct FullArchivePreferencesView: View {
                          arguments: [url.lastPathComponent])).font(.callout)
         case .cloud(let copy):
             mergeDescription
+            if ProtectedCloudBackups.contains(copy.id) { Text(L10n.tr("Защищённая копия")).font(.caption) }
             Text(L10n.tr("Объединить историю и коллекции из копии {0} от {1}?",
                          arguments: [copy.index.device, formatted(copy.index.createdAt)])).font(.callout)
             if !model.canUseGoogleDrive { Text(L10n.tr("Подключите Google Drive.")).font(.caption) }

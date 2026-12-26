@@ -21,6 +21,7 @@ struct PreferencesView: View {
     @State private var keyboardError: (action: ShortcutAction, message: String)?
     @State private var retention = RetentionSelection()
     @State private var settingsQuery = ""
+    @State private var confirmingProtectedCreation = false
     @State private var joiningProtectedGroup = false
     @State private var protectedGroupCode = ""
     @State private var pendingProtectedRemoval: CloudTrustV2.Device?
@@ -643,26 +644,37 @@ struct PreferencesView: View {
             } else if joiningProtectedGroup {
                 caption(protectedSyncIntro)
                 TextField(L10n.tr("Код группы"), text: $protectedGroupCode)
-                    .textFieldStyle(.roundedBorder).settingsRow(L10n.tr("Код группы"))
+                    .textFieldStyle(.roundedBorder).disabled(googleBusy).settingsRow(L10n.tr("Код группы"))
                 PreferenceActions {
                     Button(L10n.tr("Подключиться к группе")) {
                         guard let group = UUID(uuidString: protectedGroupCode.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
-                        joiningProtectedGroup = false
-                        Task { await model.activateProtectedSync(group: group) }
-                    }.disabled(googleBusy || UUID(uuidString: protectedGroupCode.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
+                        Task {
+                            if await model.joinProtectedSync(group: group) {
+                                joiningProtectedGroup = false
+                                protectedGroupCode = ""
+                            }
+                        }
+                    }.disabled(googleBusy || !model.canUseGoogleDrive || UUID(uuidString: protectedGroupCode.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
                         .settingsRow(L10n.tr("Подключиться к группе"))
-                    Button(L10n.tr("Отмена")) { joiningProtectedGroup = false }
+                    Button(L10n.tr("Отмена")) { joiningProtectedGroup = false }.disabled(googleBusy)
                 }
             } else {
-                caption(protectedSyncIntro)
+                caption(L10n.tr("Если группа уже есть, подключитесь к ней на этом Mac."))
                 PreferenceActions {
-                    Button(L10n.tr("Создать защищённую группу")) {
-                        Task { await model.activateProtectedSync(group: UUID()) }
-                    }.settingsRow(L10n.tr("Создать защищённую группу"))
                     Button(L10n.tr("Подключиться к группе")) { joiningProtectedGroup = true }
                         .settingsRow(L10n.tr("Подключиться к группе"))
+                    Button(L10n.tr("Создать защищённую группу")) { confirmingProtectedCreation = true }
+                        .settingsRow(L10n.tr("Создать защищённую группу"))
                 }.disabled(googleBusy || !model.canUseGoogleDrive)
             }
+        }
+        .alert(L10n.tr("Создать отдельную группу?"), isPresented: $confirmingProtectedCreation) {
+            Button(L10n.tr("Отмена"), role: .cancel) {}
+            Button(L10n.tr("Создать защищённую группу")) {
+                Task { await model.activateProtectedSync(group: UUID()) }
+            }.disabled(googleBusy || !model.canUseGoogleDrive || model.protectedSyncState != nil)
+        } message: {
+            Text(protectedSyncIntro)
         }
         .confirmationDialog(L10n.tr("Отозвать доступ?"), isPresented: $confirmingProtectedRemoval,
                             presenting: pendingProtectedRemoval) { device in
@@ -675,7 +687,7 @@ struct PreferencesView: View {
     }
 
     private var protectedSyncIntro: String {
-        L10n.tr("Группа передаёт новые записи этого Mac. Сохранённая история остаётся на нём.")
+        L10n.tr("Прежний обмен на этом Mac прекратится. В группу попадут только новые записи этого Mac.")
     }
 
     private func protectedDeviceLabel(_ device: CloudTrustV2.Device) -> String {

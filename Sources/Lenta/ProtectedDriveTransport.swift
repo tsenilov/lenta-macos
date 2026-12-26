@@ -306,6 +306,20 @@ import LentaCore
         return hash.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 
+    // A discovery hint only. Use the existing scope and offer validation without
+    // touching the real profile, fencing legacy writes or publishing a probe.
+    static func hasAdvertisement(group: UUID, drive: GoogleDriveProvider,
+                                 isEnabled: @escaping @MainActor () -> Bool) async throws -> Bool {
+        guard isEnabled(), let account = drive.protectedAccount else { throw CancellationError() }
+        let scratch = MemorySecretStore()
+        let preview = try CloudTrustV2(account: account, folder: drive.location.folderID, store: scratch)
+        _ = try preview.switchGroup(to: group, replacing: nil)
+        let reader = try ProtectedDriveTransport(drive: drive, trust: preview, store: scratch, isEnabled: isEnabled)
+        let offers = try await reader.offers()
+        _ = try reader.current()
+        return offers.contains { $0.recipient == nil && $0.request == nil }
+    }
+
     func advertise() async throws {
         let status = try current()
         let offer = PairingOffer(sender: status.own, recipient: nil, request: nil)
